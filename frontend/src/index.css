@@ -1,1 +1,139 @@
 @import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-app: var(--app-bg);
+  --color-surface: var(--surface);
+  --color-surface-alt: var(--surface-alt);
+  --color-edge: var(--edge);
+  --color-brand: var(--accent);
+  --color-brand-soft: var(--accent-soft);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+}
+
+:root {
+  --app-bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-alt: #f1f5f9;
+  --edge: #e2e8f0;
+  --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --ink: #0f172a;
+  --muted: #475569;
+  color-scheme: light;
+}
+
+.dark {
+  --app-bg: #0d1117;
+  --surface: #161b22;
+  --surface-alt: #0d1117;
+  --edge: #30363d;
+  --accent: #6366f1;
+  --accent-soft: #1e1b4b;
+  --ink: #e6edf3;
+  --muted: #8b949e;
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    background-color: var(--app-bg);
+    color: var(--ink);
+  }
+}
+
+@layer components {
+  .cs-card {
+    @apply rounded-xl border border-edge bg-surface;
+  }
+
+  .cs-input {
+    @apply w-full rounded-lg border border-edge bg-surface-alt px-3 py-2 text-sm text-ink outline-none placeholder:text-muted focus:border-brand;
+  }
+
+  .cs-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .cs-btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-edge bg-surface px-3 py-1.5 text-sm text-ink hover:bg-surface-alt;
+  }
+
+  .cs-pill {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-edge bg-surface-alt px-2.5 py-1 text-xs text-muted;
+  }
+
+  .cs-badge {
+    @apply rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand;
+  }
+}
+
+/* PrismJS token colours, themed via the same CSS variables as the app. */
+.code-block {
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--surface-alt);
+  padding: 1rem;
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.code-block .token.comment,
+.code-block .token.prolog,
+.code-block .token.doctype,
+.code-block .token.cdata {
+  color: var(--muted);
+}
+
+.code-block .token.keyword,
+.code-block .token.boolean,
+.code-block .token.constant {
+  color: #7c3aed;
+}
+
+.dark .code-block .token.keyword,
+.dark .code-block .token.boolean,
+.dark .code-block .token.constant {
+  color: #a5b4fc;
+}
+
+.code-block .token.string,
+.code-block .token.char,
+.code-block .token.attr-value {
+  color: #0f766e;
+}
+
+.dark .code-block .token.string,
+.dark .code-block .token.char,
+.dark .code-block .token.attr-value {
+  color: #7ee787;
+}
+
+.code-block .token.number,
+.code-block .token.function,
+.code-block .token.class-name {
+  color: #b45309;
+}
+
+.dark .code-block .token.number,
+.dark .code-block .token.function,
+.dark .code-block .token.class-name {
+  color: #79c0ff;
+}
+
+.code-block .token.operator,
+.code-block .token.punctuation {
+  color: var(--muted);
+}
