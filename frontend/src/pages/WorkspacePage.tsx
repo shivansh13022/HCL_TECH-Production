@@ -6,6 +6,7 @@ import {
   FlaskConical,
   GitBranch,
   Link2,
+  Loader2,
   MessageSquare,
   Network,
   PanelRightClose,
@@ -614,7 +615,7 @@ export function WorkspacePage() {
                   className="cs-input flex-1"
                 />
                 <button type="submit" disabled={chatLoading || !question.trim()} className="cs-btn">
-                  {chatLoading ? "..." : <Send size={14} />}
+                  {chatLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                   Ask
                 </button>
               </div>
@@ -683,6 +684,12 @@ export function WorkspacePage() {
                   )}
                 </div>
               ))}
+              {chatLoading && (
+                <div className="flex items-center gap-2 rounded-lg border border-edge bg-surface p-3 text-xs text-muted">
+                  <Loader2 size={15} className="animate-spin text-brand" />
+                  CodeSense is reading the codebase...
+                </div>
+              )}
             </div>
 
           </section>

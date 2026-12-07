@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { ArrowRight, Github, Globe2, LockKeyhole, Sparkles } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Github, Globe2, LockKeyhole, Sparkles } from "lucide-react";
 import { apiClient, getStoredToken, setStoredToken } from "../api/client";
 import { setStoredUser, takeOAuthError } from "../lib/auth";
 import { ARTEFACT_CATEGORIES } from "../lib/artefacts";
@@ -14,6 +14,7 @@ export function LandingAuthPage() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -137,18 +138,32 @@ export function LandingAuthPage() {
                   />
                 </label>
               )}
-              <label className="block text-xs font-medium text-muted">
-                Password
-                <input
-                  required
-                  type="password"
-                  minLength={8}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  className="cs-input mt-1"
-                  placeholder="At least 8 characters"
-                />
-              </label>
+              <div>
+                <label htmlFor="codesense-password" className="block text-xs font-medium text-muted">
+                  Password
+                </label>
+                <div className="relative mt-1">
+                  <input
+                    id="codesense-password"
+                    required
+                    type={showPassword ? "text" : "password"}
+                    minLength={8}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    className="cs-input pr-10"
+                    placeholder="At least 8 characters"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    title={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-ink"
+                  >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </div>
 
               {error && (
                 <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-500">
