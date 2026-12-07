@@ -14,24 +14,24 @@
 }
 
 :root {
-  --app-bg: #f8fafc;
+  --app-bg: #f6f8fb;
   --surface: #ffffff;
-  --surface-alt: #f1f5f9;
+  --surface-alt: #f0f3f8;
   --edge: #e2e8f0;
-  --accent: #2563eb;
-  --accent-soft: #eff6ff;
+  --accent: #4f46e5;
+  --accent-soft: #eef2ff;
   --ink: #0f172a;
-  --muted: #475569;
+  --muted: #64748b;
   color-scheme: light;
 }
 
 .dark {
-  --app-bg: #0d1117;
-  --surface: #161b22;
-  --surface-alt: #0d1117;
-  --edge: #30363d;
+  --app-bg: #090b10;
+  --surface: #0f131a;
+  --surface-alt: #151b24;
+  --edge: #1e2633;
   --accent: #6366f1;
-  --accent-soft: #1e1b4b;
+  --accent-soft: rgba(99, 102, 241, 0.14);
   --ink: #e6edf3;
   --muted: #8b949e;
   color-scheme: dark;

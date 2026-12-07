@@ -3,8 +3,6 @@ import { getStoredUser } from "./auth";
 
 const HISTORY_PREFIX = "codesense_history:";
 const MAX_MESSAGES = 100;
-const DEMO_REPO_ID = "demo-paperless-ngx";
-const DEMO_SEED_KEY = "codesense_demo_seeded:shubham";
 
 export interface SavedRepo {
   repoId: string;
@@ -57,77 +55,11 @@ function writeHistory(history: UserHistory, username?: string): void {
   }
 }
 
-function ensureDemoSeed(username?: string): void {
-  const resolved = (username || getStoredUser() || "").toLowerCase();
-  if (resolved !== "shubham") return;
-
-  try {
-    if (localStorage.getItem(DEMO_SEED_KEY)) return;
-    const history = readHistory(username);
-    if (history.repos.length > 0) {
-      localStorage.setItem(DEMO_SEED_KEY, "1");
-      return;
-    }
-
-    history.repos.push({
-      repoId: DEMO_REPO_ID,
-      source: "https://github.com/paperless-ngx/paperless-ngx",
-      branchOrCommit: "main",
-      status: "ready",
-      updatedAt: new Date().toISOString(),
-    });
-
-    const answer =
-      "Paperless-ngx consumes uploaded documents through its consumer pipeline, extracts metadata, and stores them with tags and correspondents. The entry point is src/documents/consumer.py.";
-    history.chats[DEMO_REPO_ID] = [
-      {
-        id: "demo-q-1",
-        role: "user",
-        text: "What does the document ingest pipeline do?",
-        createdAt: "2026-12-07T09:00:00.000Z",
-      },
-      {
-        id: "demo-a-1",
-        role: "assistant",
-        text: answer,
-        response: {
-          answer,
-          citations: [
-            {
-              file_path: "src/documents/consumer.py",
-              start_line: 1,
-              end_line: 40,
-              modality: "code",
-              snippet: "class DocumentConsumer:\n    def run(self, ...):\n        ...",
-            },
-          ],
-          tool_trace: [
-            {
-              tool_name: "ASTLookup",
-              input_summary: "DocumentConsumer",
-              output_summary: "src/documents/consumer.py:1-40",
-            },
-          ],
-          insufficient_evidence: false,
-          confidence: 0.93,
-        },
-        createdAt: "2026-12-07T09:00:05.000Z",
-      },
-    ];
-
-    writeHistory(history, username);
-    localStorage.setItem(DEMO_SEED_KEY, "1");
-  } catch {
-    // Best-effort demo seed; ignore blocked storage.
-  }
-}
-
 export function createMessageId(prefix = "m"): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export function listSavedRepos(username?: string): SavedRepo[] {
-  ensureDemoSeed(username);
   return readHistory(username).repos.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
@@ -164,7 +96,6 @@ export function updateRepoStatus(
 }
 
 export function getChatMessages(repoId: string, username?: string): SavedChatMessage[] {
-  ensureDemoSeed(username);
   return readHistory(username).chats[repoId] ?? [];
 }
 

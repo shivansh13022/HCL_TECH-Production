@@ -711,13 +711,17 @@ class AgenticRAGOrchestrator:
             verified_citations = []
 
         if not answer_text and not insufficient and verified_citations:
-            summary_lines = [
-                f"Grounded findings in `{c.file_path}`"
-                + (f":{c.start_line}-{c.end_line}" if c.start_line else "")
-                + (f": {c.snippet[:220].strip()}" if c.snippet else "")
-                for c in verified_citations[:5]
-            ]
-            answer_text = "Based on the retrieved repository files:\n" + "\n".join(f"- {s}" for s in summary_lines)
+            blocks: list[str] = []
+            for c in verified_citations[:5]:
+                loc = f":{c.start_line}-{c.end_line}" if c.start_line else ""
+                ext = Path(c.file_path).suffix.lstrip(".").lower() or "text"
+                header = f"- **`{c.file_path}{loc}`**"
+                if c.snippet and c.snippet.strip():
+                    snippet_clean = c.snippet.strip()[:300].replace("```", "'''")
+                    blocks.append(f"{header}\n\n```{ext}\n{snippet_clean}\n```")
+                else:
+                    blocks.append(header)
+            answer_text = "Based on the retrieved repository files:\n\n" + "\n\n".join(blocks)
         elif not answer_text:
             answer_text = "Insufficient evidence in the ingested repository to answer this reliably."
 

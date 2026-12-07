@@ -35,14 +35,16 @@ def test_ingest_url_and_status(client, auth_headers, monkeypatch):
     )
     assert ingest.status_code == 200
     repo_id = ingest.json()["repo_id"]
-
-    status_resp = client.get(f"/api/repository/{repo_id}/status", headers=auth_headers)
-    assert status_resp.status_code == 200
-    body = status_resp.json()
-    assert body["repo_id"] == repo_id
-    assert body["progress_percent"] == 100
-    assert body["files_processed"] == 2
-    assert body["total_files"] == 2
+    try:
+        status_resp = client.get(f"/api/repository/{repo_id}/status", headers=auth_headers)
+        assert status_resp.status_code == 200
+        body = status_resp.json()
+        assert body["repo_id"] == repo_id
+        assert body["progress_percent"] == 100
+        assert body["files_processed"] == 2
+        assert body["total_files"] == 2
+    finally:
+        client.delete(f"/api/repository/{repo_id}", headers=auth_headers)
 
 
 def test_ingest_zip_upload_and_repo_viewer_endpoints(client, auth_headers):
@@ -54,51 +56,53 @@ def test_ingest_zip_upload_and_repo_viewer_endpoints(client, auth_headers):
     )
     assert ingest.status_code == 200
     repo_id = ingest.json()["repo_id"]
+    try:
+        status_resp = client.get(f"/api/repository/{repo_id}/status", headers=auth_headers)
+        assert status_resp.status_code == 200
+        assert status_resp.json()["files_processed"] == 2
+        assert status_resp.json()["progress_percent"] == 100
 
-    status_resp = client.get(f"/api/repository/{repo_id}/status", headers=auth_headers)
-    assert status_resp.status_code == 200
-    assert status_resp.json()["files_processed"] == 2
-    assert status_resp.json()["progress_percent"] == 100
+        # List files endpoint should exclude internal artifacts (manifest.json, graph.json)
+        files_resp = client.get(f"/api/repository/{repo_id}/files", headers=auth_headers)
+        assert files_resp.status_code == 200
+        file_paths = [entry["path"] for entry in files_resp.json()["files"]]
+        assert "sample-repo/README.md" in file_paths
+        assert "sample-repo/src/main.py" in file_paths
+        assert "manifest.json" not in file_paths
+        assert "graph.json" not in file_paths
 
-    # List files endpoint should exclude internal artifacts (manifest.json, graph.json)
-    files_resp = client.get(f"/api/repository/{repo_id}/files", headers=auth_headers)
-    assert files_resp.status_code == 200
-    file_paths = [entry["path"] for entry in files_resp.json()["files"]]
-    assert "sample-repo/README.md" in file_paths
-    assert "sample-repo/src/main.py" in file_paths
-    assert "manifest.json" not in file_paths
-    assert "graph.json" not in file_paths
+        # Single file content endpoint
+        file_resp = client.get(
+            f"/api/repository/{repo_id}/file",
+            headers=auth_headers,
+            params={"path": "sample-repo/src/main.py"},
+        )
+        assert file_resp.status_code == 200
+        assert "def hello():" in file_resp.json()["content"]
 
-    # Single file content endpoint
-    file_resp = client.get(
-        f"/api/repository/{repo_id}/file",
-        headers=auth_headers,
-        params={"path": "sample-repo/src/main.py"},
-    )
-    assert file_resp.status_code == 200
-    assert "def hello():" in file_resp.json()["content"]
+        # Path traversal must be rejected
+        traversal_resp = client.get(
+            f"/api/repository/{repo_id}/file",
+            headers=auth_headers,
+            params={"path": "../../etc/passwd"},
+        )
+        assert traversal_resp.status_code == 404
 
-    # Path traversal must be rejected
-    traversal_resp = client.get(
-        f"/api/repository/{repo_id}/file",
-        headers=auth_headers,
-        params={"path": "../../etc/passwd"},
-    )
-    assert traversal_resp.status_code == 404
+        # Graph endpoint
+        graph_resp = client.get(f"/api/repository/{repo_id}/graph", headers=auth_headers)
+        assert graph_resp.status_code == 200
+        assert graph_resp.json()["repo_id"] == repo_id
+        assert len(graph_resp.json()["nodes"]) >= 1
 
-    # Graph endpoint
-    graph_resp = client.get(f"/api/repository/{repo_id}/graph", headers=auth_headers)
-    assert graph_resp.status_code == 200
-    assert graph_resp.json()["repo_id"] == repo_id
-    assert len(graph_resp.json()["nodes"]) >= 1
-
-    # HybridRetriever should find real chunks and exclude artifact files
-    retriever = HybridRetriever()
-    listed = retriever.list_repo_structure(repo_id)
-    assert "sample-repo/src/main.py" in listed
-    assert "manifest.json" not in listed
-    hits = retriever.retrieve(repo_id, "hello", top_k=5)
-    assert any(h["file_path"] == "sample-repo/src/main.py" for h in hits)
+        # HybridRetriever should find real chunks and exclude artifact files
+        retriever = HybridRetriever()
+        listed = retriever.list_repo_structure(repo_id)
+        assert "sample-repo/src/main.py" in listed
+        assert "manifest.json" not in listed
+        hits = retriever.retrieve(repo_id, "hello", top_k=5)
+        assert any(h["file_path"] == "sample-repo/src/main.py" for h in hits)
+    finally:
+        client.delete(f"/api/repository/{repo_id}", headers=auth_headers)
 
 
 def test_async_zip_ingestion_progress(client, auth_headers):

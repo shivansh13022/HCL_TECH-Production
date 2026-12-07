@@ -239,7 +239,7 @@ def get_repository_graph(
     )
 
 
-_ALLOWED_ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
+_ALLOWED_ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".bmp"}
 
 
 @router.get("/{repo_id}/raw-asset")

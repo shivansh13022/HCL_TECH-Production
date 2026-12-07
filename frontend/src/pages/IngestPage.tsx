@@ -1,6 +1,18 @@
 import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Clock3, FileArchive, Link2, Loader2, MessageSquareOff, Search, Trash2, UploadCloud } from "lucide-react";
+import {
+  ArrowRight,
+  Clock3,
+  FileArchive,
+  FolderGit2,
+  Link2,
+  Loader2,
+  MessageSquareOff,
+  Search,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
 import { apiClient, getStoredToken } from "../api/client";
 import { getStoredUser } from "../lib/auth";
 import {
@@ -17,9 +29,49 @@ import { TopNav } from "../components/TopNav";
 
 const STEPS = ["queued", "cloning", "parsing", "indexing", "ready"] as const;
 
+const EVAL_PRESETS = [
+  {
+    key: "fastapi_template",
+    label: "FastAPI Template",
+    url: "https://github.com/fastapi/full-stack-fastapi-template",
+    branch: "master",
+  },
+  {
+    key: "paperless_ngx",
+    label: "Paperless-ngx",
+    url: "https://github.com/paperless-ngx/paperless-ngx",
+    branch: "dev",
+  },
+  {
+    key: "actual_budget",
+    label: "Actual Budget",
+    url: "https://github.com/actualbudget/actual",
+    branch: "master",
+  },
+  {
+    key: "inventree",
+    label: "InvenTree",
+    url: "https://github.com/inventree/InvenTree",
+    branch: "master",
+  },
+  {
+    key: "snipe_it",
+    label: "Snipe-IT",
+    url: "https://github.com/grokability/snipe-it",
+    branch: "master",
+  },
+  {
+    key: "qdrant",
+    label: "Qdrant",
+    url: "https://github.com/qdrant/qdrant",
+    branch: "master",
+  },
+];
+
 export function IngestPage() {
   const navigate = useNavigate();
   const [token] = useState(() => getStoredToken() ?? "");
+  const [ingestTab, setIngestTab] = useState<"github" | "zip">("github");
   const [githubUrl, setGithubUrl] = useState("");
   const [branch, setBranch] = useState("");
   const [zipFile, setZipFile] = useState<File | null>(null);
@@ -58,7 +110,7 @@ export function IngestPage() {
         refreshSavedRepos();
       })
       .catch(() => {
-        // Ignore offline/demo mode errors.
+        // Ignore offline errors.
       });
     return () => {
       cancelled = true;
@@ -190,11 +242,11 @@ export function IngestPage() {
     else setError("Please drop a .zip archive.");
   }
 
-  function chatPreview(repoId: string) {
-    const messages = getChatMessages(repoId);
-    const reversed = [...messages].reverse();
+  function chatPreview(id: string) {
+    const msgs = getChatMessages(id);
+    const reversed = [...msgs].reverse();
     return {
-      count: messages.length,
+      count: msgs.length,
       question: reversed.find((item) => item.role === "user")?.text,
       answer: reversed.find((item) => item.role === "assistant")?.text,
     };
@@ -208,187 +260,137 @@ export function IngestPage() {
   return (
     <div className="min-h-screen bg-app text-ink">
       <TopNav />
-      <main className="mx-auto max-w-5xl px-4 py-10">
+      <main className="mx-auto max-w-5xl px-4 py-8">
         <div className="mx-auto max-w-2xl text-center">
-          <span className="cs-badge">Step 1 of 2</span>
+          <span className="cs-badge inline-flex items-center gap-1.5">
+            <Sparkles size={11} /> Antigravity Codebase Workspace
+          </span>
           <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">
-            Know About Your Codebase
+            Understand Any Codebase Fast
           </h1>
-          <p className="mt-3 text-sm text-muted">
-            Ingest a public GitHub repository or upload a ZIP. CodeSense classifies artefacts and
-            builds a grounded, searchable index.
+          <p className="mt-2.5 text-sm text-muted">
+            Clone a public GitHub repository or upload a ZIP. CodeSense indexes code, docs, AST
+            dependencies, and diagrams in two fast phases so you can start chatting right away.
           </p>
         </div>
 
-        {savedRepos.length > 0 && (
-          <section className="cs-card mt-8 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold">Existing Repositories & Recent Chats</h2>
-                <p className="mt-1 text-xs text-muted">Saved workspaces for @{currentUser}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {savedRepos.length > 2 && (
-                  <div className="relative">
-                    <Search size={13} className="absolute left-2.5 top-2.5 text-muted" />
-                    <input
-                      value={repoSearch}
-                      onChange={(e) => setRepoSearch(e.target.value)}
-                      placeholder="Filter workspaces..."
-                      className="cs-input w-48 pl-8 py-1.5 text-xs"
-                    />
-                  </div>
-                )}
-                <span className="cs-badge">{filteredSavedRepos.length} repos</span>
-              </div>
+        {/* Tabbed Ingest Card */}
+        <section className="cs-card mx-auto mt-8 max-w-3xl overflow-hidden">
+          <div className="flex items-center justify-between border-b border-edge bg-surface-alt/50 px-4 py-2.5">
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setIngestTab("github")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  ingestTab === "github"
+                    ? "bg-brand-soft text-brand"
+                    : "text-muted hover:bg-surface hover:text-ink"
+                }`}
+              >
+                <Link2 size={13} /> GitHub Repository
+              </button>
+              <button
+                type="button"
+                onClick={() => setIngestTab("zip")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  ingestTab === "zip"
+                    ? "bg-brand-soft text-brand"
+                    : "text-muted hover:bg-surface hover:text-ink"
+                }`}
+              >
+                <FileArchive size={13} /> Upload ZIP Archive
+              </button>
             </div>
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              {filteredSavedRepos.map((repo) => {
-                const preview = chatPreview(repo.repoId);
-                return (
-                  <div key={repo.repoId} className="rounded-lg border border-edge bg-surface-alt p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="min-w-0 flex-1 truncate font-mono text-xs text-ink" title={repo.source}>
-                        {repo.source || "Unknown source"}
-                      </p>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-xs ${
-                          repo.status === "ready"
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
-                            : repo.status === "failed"
-                              ? "border-red-500/40 bg-red-500/10 text-red-500"
-                              : "border-brand bg-brand-soft text-brand"
-                        }`}
-                      >
-                        {repo.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate font-mono text-xs text-muted" title={repo.repoId}>
-                      repo_id: {repo.repoId}
-                    </p>
-                    {repo.branchOrCommit && (
-                      <p className="mt-1 truncate text-xs text-muted">Branch: {repo.branchOrCommit}</p>
-                    )}
-                    <p className="mt-3 flex items-center gap-1.5 text-xs text-muted">
-                      <Clock3 size={12} /> {preview.count} saved chat messages
-                    </p>
-                    {preview.question && (
-                      <p className="mt-2 truncate text-xs text-ink" title={preview.question}>
-                        Q: {preview.question}
-                      </p>
-                    )}
-                    {preview.answer && (
-                      <p className="mt-1 line-clamp-2 text-xs text-muted" title={preview.answer}>
-                        A: {preview.answer}
-                      </p>
-                    )}
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/workspace/${repo.repoId}`)}
-                        className="cs-btn-ghost text-xs"
-                      >
-                        Open Workspace <ArrowRight size={13} />
-                      </button>
-                      {preview.count > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleClearRepoChat(repo.repoId)}
-                          title="Clear saved chat messages"
-                          className="cs-btn-ghost px-2.5 text-xs text-muted hover:text-amber-500"
-                        >
-                          <MessageSquareOff size={12} /> Clear Chat
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={deletingId === repo.repoId}
-                        onClick={() => void handleDeleteRepo(repo.repoId, repo.source || repo.repoId)}
-                        title="Delete workspace and index"
-                        className="cs-btn-ghost ml-auto px-2.5 text-xs text-muted hover:border-red-500/40 hover:text-red-500"
-                      >
-                        {deletingId === repo.repoId ? (
-                          <Loader2 size={12} className="animate-spin" />
-                        ) : (
-                          <Trash2 size={12} />
-                        )}
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
+            <span className="hidden text-[11px] text-muted sm:inline">Two-phase fast indexing</span>
+          </div>
 
-        <div className="mt-8 grid gap-5 md:grid-cols-2">
-          <form onSubmit={handleUrlSubmit} className="cs-card space-y-4 p-5">
-            <div className="flex items-center gap-2">
-              <Link2 size={17} className="text-brand" />
-              <h2 className="text-sm font-semibold">GitHub Repository Link</h2>
-            </div>
-            <input
-              required
-              value={githubUrl}
-              onChange={(event) => setGithubUrl(event.target.value)}
-              placeholder="https://github.com/owner/repo"
-              className="cs-input"
-            />
-            <input
-              value={branch}
-              onChange={(event) => setBranch(event.target.value)}
-              placeholder="Branch (optional)"
-              className="cs-input"
-            />
-            <button type="submit" disabled={loading || !githubUrl.trim()} className="cs-btn w-full">
-              {loading ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}
-              Analyze Repository
-            </button>
-          </form>
+          <div className="p-5">
+            {ingestTab === "github" ? (
+              <form onSubmit={handleUrlSubmit} className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <input
+                    required
+                    value={githubUrl}
+                    onChange={(event) => setGithubUrl(event.target.value)}
+                    placeholder="https://github.com/owner/repo"
+                    className="cs-input sm:col-span-2"
+                  />
+                  <input
+                    value={branch}
+                    onChange={(event) => setBranch(event.target.value)}
+                    placeholder="Branch (optional)"
+                    className="cs-input"
+                  />
+                </div>
 
-          <form onSubmit={handleZipSubmit} className="cs-card space-y-4 p-5">
-            <div className="flex items-center gap-2">
-              <FileArchive size={17} className="text-brand" />
-              <h2 className="text-sm font-semibold">ZIP File Upload</h2>
-            </div>
-            <div
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
-              className={`flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center ${
-                dragActive ? "border-brand bg-brand-soft" : "border-edge bg-surface-alt"
-              }`}
-            >
-              <UploadCloud size={22} className="text-brand" />
-              <p className="text-xs text-muted">Drag & drop a .zip here, or choose a file</p>
-              <input
-                type="file"
-                accept=".zip"
-                onChange={(event) => setZipFile(event.target.files?.[0] ?? null)}
-                className="max-w-full text-xs text-muted"
-              />
-              {zipFile && <p className="truncate font-mono text-xs text-ink">{zipFile.name}</p>}
-            </div>
-            <button type="submit" disabled={loading || !zipFile} className="cs-btn w-full">
-              {loading ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
-              Analyze Repository
-            </button>
-          </form>
-        </div>
+                <div>
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                    Eval Benchmark Presets
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {EVAL_PRESETS.map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={() => {
+                          setGithubUrl(preset.url);
+                          setBranch(preset.branch);
+                        }}
+                        className="cs-pill cursor-pointer text-[11px]"
+                      >
+                        <FolderGit2 size={11} className="text-brand" />
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button type="submit" disabled={loading || !githubUrl.trim()} className="cs-btn w-full">
+                  {loading ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}
+                  Ingest & Open Workspace
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleZipSubmit} className="space-y-4">
+                <div
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    setDragActive(true);
+                  }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={handleDrop}
+                  className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-7 text-center transition ${
+                    dragActive ? "border-brand bg-brand-soft" : "border-edge bg-surface-alt/50"
+                  }`}
+                >
+                  <UploadCloud size={24} className="text-brand" />
+                  <p className="text-xs text-muted">Drag & drop a .zip archive here, or browse</p>
+                  <input
+                    type="file"
+                    accept=".zip"
+                    onChange={(event) => setZipFile(event.target.files?.[0] ?? null)}
+                    className="max-w-full text-xs text-muted"
+                  />
+                  {zipFile && <p className="truncate font-mono text-xs text-ink">{zipFile.name}</p>}
+                </div>
+                <button type="submit" disabled={loading || !zipFile} className="cs-btn w-full">
+                  {loading ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
+                  Extract & Open Workspace
+                </button>
+              </form>
+            )}
+          </div>
+        </section>
 
         {error && (
-          <div className="mt-5 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-500">
+          <div className="mx-auto mt-5 max-w-3xl rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-500">
             {error}
           </div>
         )}
-        {message && <p className="mt-5 text-center text-sm text-brand">{message}</p>}
+        {message && <p className="mt-4 text-center text-xs text-brand">{message}</p>}
 
         {repoId && (
-          <section className="cs-card mt-8 p-5">
+          <section className="cs-card mx-auto mt-6 max-w-3xl p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-semibold">
@@ -413,14 +415,14 @@ export function IngestPage() {
                     onClick={() => navigate(`/workspace/${repoId}`)}
                     className="cs-btn"
                   >
-                    Continue to Workspace <ArrowRight size={14} />
+                    Open Workspace <ArrowRight size={14} />
                   </button>
                 )}
               </div>
             </div>
 
             <div className="mt-4">
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-alt">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-surface-alt">
                 <div
                   className={`h-full transition-all duration-300 ${
                     statusData?.status === "failed" ? "bg-red-500" : "bg-brand"
@@ -449,70 +451,136 @@ export function IngestPage() {
                   </span>
                 );
               })}
-              {statusData?.status === "failed" && (
-                <span className="cs-pill border-red-500/40 text-red-500">failed</span>
-              )}
             </div>
 
             {statusData && (
-              <>
-                <div className="mt-5 grid gap-3 text-xs text-muted sm:grid-cols-3">
-                  <p>
-                    Processed:{" "}
-                    <span className="font-semibold text-ink">
-                      {statusData.files_processed}
-                      {statusData.total_files ? ` / ${statusData.total_files}` : ""}
-                    </span>
-                  </p>
-                  <p>
-                    Skipped: <span className="font-semibold text-ink">{statusData.files_skipped}</span>
-                  </p>
-                  <p>
-                    Chunks: <span className="font-semibold text-ink">{statusData.chunk_count ?? 0}</span>
-                  </p>
-                  <p className="truncate sm:col-span-2" title={statusData.source}>
-                    Source: {statusData.source}
-                  </p>
-                  <p className="truncate" title={statusData.branch_or_commit}>
-                    Branch / commit: {statusData.branch_or_commit}
-                  </p>
-                </div>
-
-                {statusData.unsupported_files.length > 0 && (
-                  <div className="mt-4 rounded-lg bg-surface-alt p-3 text-xs text-muted">
-                    <p className="font-semibold text-ink">Unsupported files</p>
-                    <p className="mt-1 break-all">{statusData.unsupported_files.join(", ")}</p>
-                  </div>
-                )}
-                {statusData.errors.length > 0 && (
-                  <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-500">
-                    <p className="font-semibold">Errors</p>
-                    <ul className="mt-1 list-inside list-disc">
-                      {statusData.errors.map((item, index) => (
-                        <li key={index}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </>
+              <div className="mt-4 grid gap-2 text-xs text-muted sm:grid-cols-3">
+                <p>
+                  Processed:{" "}
+                  <strong className="text-ink">
+                    {statusData.files_processed}
+                    {statusData.total_files ? ` / ${statusData.total_files}` : ""}
+                  </strong>
+                </p>
+                <p>
+                  Skipped: <strong className="text-ink">{statusData.files_skipped}</strong>
+                </p>
+                <p>
+                  Chunks: <strong className="text-ink">{statusData.chunk_count ?? 0}</strong>
+                </p>
+              </div>
             )}
           </section>
         )}
 
-        <section className="cs-card mx-auto mt-8 flex max-w-2xl flex-col gap-3 p-5 sm:flex-row">
+        {/* Workspaces Management Grid */}
+        {savedRepos.length > 0 && (
+          <section className="cs-card mt-8 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold">Workspaces</h2>
+                <p className="mt-0.5 text-xs text-muted">Saved repositories & chats for @{currentUser}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {savedRepos.length > 2 && (
+                  <div className="relative">
+                    <Search size={13} className="absolute left-2.5 top-2.5 text-muted" />
+                    <input
+                      value={repoSearch}
+                      onChange={(e) => setRepoSearch(e.target.value)}
+                      placeholder="Filter workspaces..."
+                      className="cs-input w-48 py-1.5 pl-8 text-xs"
+                    />
+                  </div>
+                )}
+                <span className="cs-badge">{filteredSavedRepos.length}</span>
+              </div>
+            </div>
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {filteredSavedRepos.map((repo) => {
+                const preview = chatPreview(repo.repoId);
+                return (
+                  <div key={repo.repoId} className="rounded-xl border border-edge bg-surface-alt/60 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-ink" title={repo.source}>
+                        {repo.source || "Unknown source"}
+                      </p>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                          repo.status === "ready"
+                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
+                            : repo.status === "failed"
+                              ? "border-red-500/40 bg-red-500/10 text-red-500"
+                              : "border-brand bg-brand-soft text-brand"
+                        }`}
+                      >
+                        {repo.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate font-mono text-[11px] text-muted" title={repo.repoId}>
+                      {repo.repoId}
+                      {repo.branchOrCommit ? ` · ${repo.branchOrCommit}` : ""}
+                    </p>
+                    <p className="mt-2.5 flex items-center gap-1.5 text-xs text-muted">
+                      <Clock3 size={12} /> {preview.count} chat message(s)
+                    </p>
+                    {preview.question && (
+                      <p className="mt-1.5 truncate text-xs text-ink" title={preview.question}>
+                        Q: {preview.question}
+                      </p>
+                    )}
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/workspace/${repo.repoId}`)}
+                        className="cs-btn-ghost text-xs"
+                      >
+                        Open <ArrowRight size={12} />
+                      </button>
+                      {preview.count > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleClearRepoChat(repo.repoId)}
+                          className="cs-btn-ghost px-2.5 text-xs text-muted hover:text-amber-500"
+                        >
+                          <MessageSquareOff size={12} /> Clear Chat
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={deletingId === repo.repoId}
+                        onClick={() => void handleDeleteRepo(repo.repoId, repo.source || repo.repoId)}
+                        className="cs-btn-ghost ml-auto px-2.5 text-xs text-muted hover:border-red-500/40 hover:text-red-500"
+                      >
+                        {deletingId === repo.repoId ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={12} />
+                        )}
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        <section className="cs-card mx-auto mt-6 flex max-w-3xl flex-col gap-3 p-4 sm:flex-row">
           <input
             value={existingId}
             onChange={(event) => setExistingId(event.target.value)}
-            placeholder="Already have a repo_id?"
-            className="cs-input flex-1"
+            placeholder="Jump directly to a repo_id..."
+            className="cs-input flex-1 text-xs"
           />
           <button
             type="button"
             disabled={!existingId.trim()}
             onClick={() => navigate(`/workspace/${existingId.trim()}`)}
-            className="cs-btn-ghost"
+            className="cs-btn-ghost text-xs"
           >
-            Open Workspace <ArrowRight size={14} />
+            Open Workspace <ArrowRight size={13} />
           </button>
         </section>
       </main>
