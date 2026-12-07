@@ -5,6 +5,9 @@ import type {
   ChatResponse,
   GenerateTestsResponse,
   IngestResponse,
+  RepoFileContentResponse,
+  RepoFilesResponse,
+  RepoGraphResponse,
   RepoStatusResponse,
   TokenResponse,
   UserResponse,
@@ -161,7 +164,7 @@ export const apiClient = {
 
   ingestUrl(token: string, githubUrl: string, branch?: string) {
     return request<IngestResponse>(
-      "/api/repository/ingest",
+      "/api/repository/ingest?async_mode=true",
       {
         method: "POST",
         body: JSON.stringify({ github_url: githubUrl, branch: branch || null }),
@@ -174,7 +177,7 @@ export const apiClient = {
     const form = new FormData();
     form.append("file", file);
     return request<IngestResponse>(
-      "/api/repository/ingest",
+      "/api/repository/ingest?async_mode=true",
       {
         method: "POST",
         body: form,
@@ -185,6 +188,19 @@ export const apiClient = {
 
   getRepoStatus(token: string, repoId: string) {
     return request<RepoStatusResponse>(`/api/repository/${repoId}/status`, {}, token);
+  },
+
+  getRepoFiles(token: string, repoId: string) {
+    return request<RepoFilesResponse>(`/api/repository/${repoId}/files`, {}, token);
+  },
+
+  getRepoFile(token: string, repoId: string, path: string) {
+    const encoded = encodeURIComponent(path);
+    return request<RepoFileContentResponse>(`/api/repository/${repoId}/file?path=${encoded}`, {}, token);
+  },
+
+  getRepoGraph(token: string, repoId: string) {
+    return request<RepoGraphResponse>(`/api/repository/${repoId}/graph`, {}, token);
   },
 
   chat(token: string, repoId: string, question: string, options?: ChatOptions) {

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -17,8 +18,8 @@ from app.core.config import (
     raw_dir,
     repo_dir,
 )
-from app.ingestion.file_router import route_file
-from app.ingestion.git_loader import clone_github_repo
+from app.ingestion.file_router import is_ignored_path, route_file
+from app.ingestion.git_loader import clone_github_repo, validate_github_https_url
 from app.ingestion.graph_builder import (
     DependencyGraphBuilder,
     register_graph_builder,
@@ -31,13 +32,14 @@ from app.ingestion.parsers.image_parser import parse_image_file
 from app.ingestion.zip_loader import safe_extract_zip
 from app.schemas.repository import IngestResponse, RepoStatusEnum, RepoStatusResponse
 
-_ARTIFACT_FILES = {"graph.json", "graph.kuzu", "chunks.jsonl", "manifest.json"}
+_ARTIFACT_FILES = {"graph.json", "graph.kuzu", "graph.kuzu.wal", "chunks.jsonl", "manifest.json"}
 
 
 @dataclass
 class IndexingResult:
     files_processed: int = 0
     files_skipped: int = 0
+    total_files: int = 0
     unsupported_files: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     artefact_counts: dict[str, int] = field(default_factory=dict)
@@ -50,6 +52,8 @@ def index_repository(
     *,
     source_root: Path | None = None,
     on_phase: Callable[[RepoStatusEnum], None] | None = None,
+    on_progress: Callable[[int, int, int, str], None] | None = None,
+    meta: dict[str, str] | None = None,
 ) -> IndexingResult:
     """Parse every routed artefact and write chunks, Qdrant indexes and the Kuzu graph."""
     settings = get_settings()
@@ -60,14 +64,31 @@ def index_repository(
     builder = DependencyGraphBuilder(repo_id)
 
     _advance(on_phase, RepoStatusEnum.parsing)
-    for path in sorted(root.rglob("*")) if root.exists() else []:
-        if not path.is_file() or path.name in _ARTIFACT_FILES:
-            continue
+    candidate_files: list[Path] = []
+    if root.exists():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.name in _ARTIFACT_FILES:
+                continue
+            rel = path.relative_to(root)
+            if ".git" in rel.parts:
+                continue
+            candidate_files.append(path)
+
+    total_candidates = len(candidate_files)
+    result.total_files = total_candidates
+    _report_progress(on_progress, 0, total_candidates, 15, f"Parsing {total_candidates} file(s)...")
+
+    for idx, path in enumerate(candidate_files, start=1):
+        rel = path.relative_to(root)
+        rel_posix = rel.as_posix()
         route = route_file(path, root)
         if route is None:
             result.files_skipped += 1
-            if len(result.unsupported_files) < 50:
-                result.unsupported_files.append(path.relative_to(root).as_posix())
+            if not is_ignored_path(rel) and len(result.unsupported_files) < 50:
+                result.unsupported_files.append(rel_posix)
+            if idx % 10 == 0 or idx == total_candidates:
+                pct = 15 + int((idx / max(total_candidates, 1)) * 60)
+                _report_progress(on_progress, result.files_processed, total_candidates, pct, f"Scanning {rel_posix}")
             continue
         if path.stat().st_size > settings.max_indexed_file_bytes:
             result.files_skipped += 1
@@ -97,14 +118,39 @@ def index_repository(
             if len(result.errors) < 50:
                 result.errors.append(f"Failed to parse {route.file_path}: {exc}")
 
+        if idx % 5 == 0 or idx == total_candidates:
+            pct = 15 + int((idx / max(total_candidates, 1)) * 60)
+            _report_progress(
+                on_progress,
+                result.files_processed,
+                total_candidates,
+                pct,
+                f"Parsing {route.file_path} ({idx}/{total_candidates})",
+            )
+
     _advance(on_phase, RepoStatusEnum.indexing)
+    _report_progress(
+        on_progress,
+        result.files_processed,
+        total_candidates,
+        80,
+        f"Embedding & indexing {len(chunks)} chunk(s)...",
+    )
     hybrid_indexer.index_chunks(repo_id, chunks)
+    _report_progress(
+        on_progress,
+        result.files_processed,
+        total_candidates,
+        92,
+        "Saving dependency graph & manifest...",
+    )
     builder.save(graph_path(repo_id))
     result.graph_backend = "kuzu" if builder.kuzu_backend else "networkx"
     register_graph_builder(repo_id, builder)
     _write_chunks(repo_id, chunks)
-    _write_manifest(repo_id, result)
     result.chunk_count = len(chunks)
+    _write_manifest(repo_id, result, meta=meta)
+    _report_progress(on_progress, result.files_processed, total_candidates, 98, "Finalizing index...")
     return result
 
 
@@ -118,6 +164,17 @@ def _advance(callback: Callable[[RepoStatusEnum], None] | None, phase: RepoStatu
         callback(phase)
 
 
+def _report_progress(
+    callback: Callable[[int, int, int, str], None] | None,
+    processed: int,
+    total: int,
+    percent: int,
+    stage: str,
+) -> None:
+    if callable(callback):
+        callback(processed, total, percent, stage)
+
+
 def _write_chunks(repo_id: str, chunks: list[dict]) -> None:
     target = chunks_path(repo_id)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -126,14 +183,19 @@ def _write_chunks(repo_id: str, chunks: list[dict]) -> None:
             handle.write(json.dumps(chunk, ensure_ascii=False) + "\n")
 
 
-def _write_manifest(repo_id: str, result: IndexingResult) -> None:
+def _write_manifest(repo_id: str, result: IndexingResult, *, meta: dict[str, str] | None = None) -> None:
     manifest = {
         "repo_id": repo_id,
+        "source": (meta or {}).get("source", ""),
+        "branch_or_commit": (meta or {}).get("branch_or_commit", ""),
         "indexed_at": datetime.now(UTC).isoformat(),
         "files_processed": result.files_processed,
         "files_skipped": result.files_skipped,
+        "total_files": result.total_files,
         "chunk_count": len(hybrid_indexer.get_chunks(repo_id)),
         "artefact_counts": dict(Counter(result.artefact_counts)),
+        "unsupported_files": result.unsupported_files[:50],
+        "errors": result.errors[:50],
         "embedding_backend": hybrid_indexer.embedding_backend,
         "vector_backend": hybrid_indexer.backend,
         "qdrant_collection": qdrant_collection_name(repo_id),
@@ -156,13 +218,66 @@ class IngestionManager:
     def __init__(self) -> None:
         self._statuses: dict[str, RepoStatusResponse] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+        self._threads: dict[str, threading.Thread] = {}
 
     def start_url_ingestion(self, github_url: str, branch: str | None = None) -> IngestResponse:
         repo_id = uuid.uuid4().hex[:12]
         meta = clone_github_repo(github_url, raw_dir(repo_id), branch=branch)
         self._set_status(repo_id, meta, cloning=True)
-        result = index_repository(repo_id, on_phase=self._phase_callback(repo_id))
+        result = index_repository(
+            repo_id,
+            on_phase=self._phase_callback(repo_id),
+            on_progress=self._progress_callback(repo_id),
+            meta=meta,
+        )
         return self._finalize(repo_id, meta, result, f"Indexed {result.chunk_count} chunks from GitHub URL.")
+
+    def start_url_ingestion_async(self, github_url: str, branch: str | None = None) -> IngestResponse:
+        validated_url = validate_github_https_url(github_url)
+        repo_id = uuid.uuid4().hex[:12]
+        meta = {
+            "source": validated_url,
+            "branch_or_commit": branch.strip() if branch and branch.strip() else "default",
+        }
+        self._statuses[repo_id] = RepoStatusResponse(
+            repo_id=repo_id,
+            source=meta["source"],
+            branch_or_commit=meta["branch_or_commit"],
+            status=RepoStatusEnum.queued,
+            progress_percent=5,
+            current_stage="Queued for cloning...",
+        )
+
+        def runner() -> None:
+            try:
+                current = self._statuses[repo_id]
+                current.status = RepoStatusEnum.cloning
+                current.progress_percent = 10
+                current.current_stage = f"Cloning {validated_url}..."
+                cloned_meta = clone_github_repo(validated_url, raw_dir(repo_id), branch=branch)
+                current.branch_or_commit = cloned_meta.get("branch_or_commit", current.branch_or_commit)
+                result = index_repository(
+                    repo_id,
+                    on_phase=self._phase_callback(repo_id),
+                    on_progress=self._progress_callback(repo_id),
+                    meta=cloned_meta,
+                )
+                self._finalize(repo_id, cloned_meta, result, f"Indexed {result.chunk_count} chunks from GitHub URL.")
+            except Exception as exc:
+                current = self._statuses.get(repo_id)
+                if current is not None:
+                    current.status = RepoStatusEnum.failed
+                    current.current_stage = "Ingestion failed"
+                    current.errors.append(str(exc))
+
+        thread = threading.Thread(target=runner, name=f"ingest-{repo_id}", daemon=True)
+        self._threads[repo_id] = thread
+        thread.start()
+        return IngestResponse(
+            repo_id=repo_id,
+            status=RepoStatusEnum.queued,
+            message=f"Started background ingestion for {validated_url}",
+        )
 
     def start_zip_ingestion(self, filename: str, zip_bytes: bytes) -> IngestResponse:
         repo_id = uuid.uuid4().hex[:12]
@@ -174,12 +289,67 @@ class IngestionManager:
             "branch_or_commit": "uploaded-archive",
         }
         self._set_status(repo_id, meta, cloning=True)
-        result = index_repository(repo_id, source_root=destination, on_phase=self._phase_callback(repo_id))
+        result = index_repository(
+            repo_id,
+            source_root=destination,
+            on_phase=self._phase_callback(repo_id),
+            on_progress=self._progress_callback(repo_id),
+            meta=meta,
+        )
         return self._finalize(
             repo_id,
             meta,
             result,
             f"Indexed {result.files_processed} files ({result.chunk_count} chunks).",
+        )
+
+    def start_zip_ingestion_async(self, filename: str, zip_bytes: bytes) -> IngestResponse:
+        repo_id = uuid.uuid4().hex[:12]
+        settings = get_settings()
+        destination = raw_dir(repo_id)
+        safe_extract_zip(zip_bytes, destination, max_bytes=settings.max_upload_bytes)
+        meta = {
+            "source": f"zip:{filename}",
+            "branch_or_commit": "uploaded-archive",
+        }
+        self._statuses[repo_id] = RepoStatusResponse(
+            repo_id=repo_id,
+            source=meta["source"],
+            branch_or_commit=meta["branch_or_commit"],
+            status=RepoStatusEnum.queued,
+            progress_percent=12,
+            current_stage=f"Extracted {filename}, preparing index...",
+        )
+
+        def runner() -> None:
+            try:
+                result = index_repository(
+                    repo_id,
+                    source_root=destination,
+                    on_phase=self._phase_callback(repo_id),
+                    on_progress=self._progress_callback(repo_id),
+                    meta=meta,
+                )
+                self._finalize(
+                    repo_id,
+                    meta,
+                    result,
+                    f"Indexed {result.files_processed} files ({result.chunk_count} chunks).",
+                )
+            except Exception as exc:
+                current = self._statuses.get(repo_id)
+                if current is not None:
+                    current.status = RepoStatusEnum.failed
+                    current.current_stage = "Ingestion failed"
+                    current.errors.append(str(exc))
+
+        thread = threading.Thread(target=runner, name=f"ingest-zip-{repo_id}", daemon=True)
+        self._threads[repo_id] = thread
+        thread.start()
+        return IngestResponse(
+            repo_id=repo_id,
+            status=RepoStatusEnum.queued,
+            message=f"Extracted {filename}; indexing started in background.",
         )
 
     def start_background_indexing(self, repo_id: str, meta: dict[str, str]) -> asyncio.Task:
@@ -195,12 +365,15 @@ class IngestionManager:
                 index_repository,
                 repo_id,
                 on_phase=self._phase_callback(repo_id),
+                on_progress=self._progress_callback(repo_id),
+                meta=meta,
             )
             self._finalize(repo_id, meta, result, f"Indexed {result.chunk_count} chunks.")
         except (OSError, ValueError, TypeError, RuntimeError) as exc:
             current = self._statuses.get(repo_id)
             if current is not None:
                 current.status = RepoStatusEnum.failed
+                current.current_stage = "Ingestion failed"
                 current.errors.append(str(exc))
 
     def _set_status(self, repo_id: str, meta: dict[str, str], *, cloning: bool) -> None:
@@ -209,6 +382,8 @@ class IngestionManager:
             source=meta.get("source", ""),
             branch_or_commit=meta.get("branch_or_commit", ""),
             status=RepoStatusEnum.cloning if cloning else RepoStatusEnum.queued,
+            progress_percent=10 if cloning else 5,
+            current_stage="Cloning repository..." if cloning else "Queued",
         )
 
     def _phase_callback(self, repo_id: str):
@@ -218,6 +393,17 @@ class IngestionManager:
                 current.status = phase
 
         return set_phase
+
+    def _progress_callback(self, repo_id: str):
+        def set_progress(processed: int, total: int, percent: int, stage: str) -> None:
+            current = self._statuses.get(repo_id)
+            if current is not None:
+                current.files_processed = processed
+                current.total_files = total
+                current.progress_percent = max(0, min(100, percent))
+                current.current_stage = stage
+
+        return set_progress
 
     def _finalize(
         self,
@@ -233,6 +419,10 @@ class IngestionManager:
             status=RepoStatusEnum.ready,
             files_processed=result.files_processed,
             files_skipped=result.files_skipped,
+            total_files=result.total_files,
+            progress_percent=100,
+            current_stage="Ready",
+            chunk_count=result.chunk_count,
             unsupported_files=result.unsupported_files[:20],
             errors=result.errors,
             artefact_counts=result.artefact_counts,
@@ -241,7 +431,34 @@ class IngestionManager:
         return IngestResponse(repo_id=repo_id, status=status.status, message=message)
 
     def get_status(self, repo_id: str) -> RepoStatusResponse | None:
-        return self._statuses.get(repo_id)
+        in_mem = self._statuses.get(repo_id)
+        if in_mem is not None:
+            return in_mem
+
+        manifest_file = manifest_path(repo_id)
+        if manifest_file.exists():
+            try:
+                data = json.loads(manifest_file.read_text(encoding="utf-8"))
+                status = RepoStatusResponse(
+                    repo_id=repo_id,
+                    source=str(data.get("source") or f"repo:{repo_id}"),
+                    branch_or_commit=str(data.get("branch_or_commit") or ""),
+                    status=RepoStatusEnum.ready,
+                    files_processed=int(data.get("files_processed", 0)),
+                    files_skipped=int(data.get("files_skipped", 0)),
+                    total_files=int(data.get("total_files", data.get("files_processed", 0))),
+                    progress_percent=100,
+                    current_stage="Ready",
+                    chunk_count=int(data.get("chunk_count", 0)),
+                    unsupported_files=list(data.get("unsupported_files", []))[:20],
+                    errors=list(data.get("errors", []))[:20],
+                    artefact_counts=dict(data.get("artefact_counts", {})),
+                )
+                self._statuses[repo_id] = status
+                return status
+            except (OSError, ValueError, TypeError):
+                return None
+        return None
 
 
 ingestion_manager = IngestionManager()

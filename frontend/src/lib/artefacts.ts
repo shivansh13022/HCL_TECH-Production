@@ -96,10 +96,13 @@ export function countsFromStatus(
     }
   }
 
-  for (const path of paths) {
-    const categoryId = categoryForPath(path);
-    if (categoryId && !status?.artefact_counts) {
-      counts[categoryId] += 1;
+  const hasStatusCounts = Object.values(status?.artefact_counts ?? {}).some((v) => Number(v) > 0);
+  if (!hasStatusCounts) {
+    for (const path of paths) {
+      const categoryId = categoryForPath(path);
+      if (categoryId) {
+        counts[categoryId] += 1;
+      }
     }
   }
   return counts;

@@ -30,8 +30,7 @@ export function IngestPage() {
     setSavedRepos(listSavedRepos());
   }
 
-  const done =
-    statusData?.status === "ready" || statusData?.status === "failed" || statusData === null;
+  const done = statusData?.status === "ready" || statusData?.status === "failed";
 
   useEffect(() => {
     if (!repoId || done) return;
@@ -43,6 +42,9 @@ export function IngestPage() {
         if (!cancelled) {
           setStatusData(next);
           updateRepoStatus(repoId, next.status);
+          if (next.status === "failed" && next.errors?.length) {
+            setError(next.errors[next.errors.length - 1]);
+          }
         }
       } catch (reason) {
         if (!cancelled) {
@@ -52,7 +54,7 @@ export function IngestPage() {
     }
 
     void refresh();
-    const timer = window.setInterval(refresh, 2000);
+    const timer = window.setInterval(refresh, 1000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -276,66 +278,114 @@ export function IngestPage() {
         )}
         {message && <p className="mt-5 text-center text-sm text-brand">{message}</p>}
 
-        {repoId && statusData && (
+        {repoId && (
           <section className="cs-card mt-8 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold">Analyzing...</h2>
-                <p className="mt-1 font-mono text-xs text-muted">{repoId}</p>
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  {statusData?.status !== "ready" && statusData?.status !== "failed" && (
+                    <Loader2 size={14} className="animate-spin text-brand" />
+                  )}
+                  {statusData?.status === "ready"
+                    ? "Repository Ready"
+                    : statusData?.status === "failed"
+                      ? "Indexing Failed"
+                      : "Indexing Repository..."}
+                </h2>
+                <p className="mt-1 font-mono text-xs text-muted">repo_id: {repoId}</p>
               </div>
-              {statusData.status === "ready" && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/workspace/${repoId}`)}
-                  className="cs-btn"
-                >
-                  Continue to Workspace <ArrowRight size={14} />
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-sm font-semibold text-brand">
+                  {statusData?.progress_percent ?? 5}%
+                </span>
+                {statusData?.status === "ready" && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/workspace/${repoId}`)}
+                    className="cs-btn"
+                  >
+                    Continue to Workspace <ArrowRight size={14} />
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap gap-2">
+            <div className="mt-4">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-alt">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    statusData?.status === "failed" ? "bg-red-500" : "bg-brand"
+                  }`}
+                  style={{ width: `${Math.max(4, statusData?.progress_percent ?? 5)}%` }}
+                />
+              </div>
+              <p className="mt-2 truncate text-xs text-muted">
+                {statusData?.current_stage || "Starting ingestion pipeline..."}
+              </p>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
               {STEPS.map((step, index) => {
-                const active = statusData.status === step;
+                const active = statusData?.status === step;
                 const complete = index < currentStep;
                 return (
                   <span
                     key={step}
-                    className={`cs-pill ${
+                    className={`cs-pill flex items-center gap-1 ${
                       active ? "border-brand bg-brand-soft text-brand" : complete ? "text-ink" : ""
                     }`}
                   >
+                    {active && step !== "ready" && <Loader2 size={11} className="animate-spin" />}
                     {complete ? "✓" : index + 1}. {step}
                   </span>
                 );
               })}
-              {statusData.status === "failed" && (
+              {statusData?.status === "failed" && (
                 <span className="cs-pill border-red-500/40 text-red-500">failed</span>
               )}
             </div>
 
-            <div className="mt-5 grid gap-3 text-xs text-muted sm:grid-cols-2">
-              <p>Processed: {statusData.files_processed}</p>
-              <p>Skipped: {statusData.files_skipped}</p>
-              <p>Source: {statusData.source}</p>
-              <p>Branch / commit: {statusData.branch_or_commit}</p>
-            </div>
+            {statusData && (
+              <>
+                <div className="mt-5 grid gap-3 text-xs text-muted sm:grid-cols-3">
+                  <p>
+                    Processed:{" "}
+                    <span className="font-semibold text-ink">
+                      {statusData.files_processed}
+                      {statusData.total_files ? ` / ${statusData.total_files}` : ""}
+                    </span>
+                  </p>
+                  <p>
+                    Skipped: <span className="font-semibold text-ink">{statusData.files_skipped}</span>
+                  </p>
+                  <p>
+                    Chunks: <span className="font-semibold text-ink">{statusData.chunk_count ?? 0}</span>
+                  </p>
+                  <p className="truncate sm:col-span-2" title={statusData.source}>
+                    Source: {statusData.source}
+                  </p>
+                  <p className="truncate" title={statusData.branch_or_commit}>
+                    Branch / commit: {statusData.branch_or_commit}
+                  </p>
+                </div>
 
-            {statusData.unsupported_files.length > 0 && (
-              <div className="mt-4 rounded-lg bg-surface-alt p-3 text-xs text-muted">
-                <p className="font-semibold text-ink">Unsupported files</p>
-                <p className="mt-1 break-all">{statusData.unsupported_files.join(", ")}</p>
-              </div>
-            )}
-            {statusData.errors.length > 0 && (
-              <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-500">
-                <p className="font-semibold">Errors</p>
-                <ul className="mt-1 list-inside list-disc">
-                  {statusData.errors.map((item, index) => (
-                    <li key={index}>{item}</li>
-                  ))}
-                </ul>
-              </div>
+                {statusData.unsupported_files.length > 0 && (
+                  <div className="mt-4 rounded-lg bg-surface-alt p-3 text-xs text-muted">
+                    <p className="font-semibold text-ink">Unsupported files</p>
+                    <p className="mt-1 break-all">{statusData.unsupported_files.join(", ")}</p>
+                  </div>
+                )}
+                {statusData.errors.length > 0 && (
+                  <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-500">
+                    <p className="font-semibold">Errors</p>
+                    <ul className="mt-1 list-inside list-disc">
+                      {statusData.errors.map((item, index) => (
+                        <li key={index}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
             )}
           </section>
         )}

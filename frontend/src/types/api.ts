@@ -24,9 +24,51 @@ export interface RepoStatusResponse {
   status: RepoStatus;
   files_processed: number;
   files_skipped: number;
+  total_files?: number;
+  progress_percent?: number;
+  current_stage?: string;
+  chunk_count?: number;
   unsupported_files: string[];
   errors: string[];
   artefact_counts: Record<string, number>;
+}
+
+export interface RepoFileEntry {
+  path: string;
+  category: string;
+  size_bytes: number;
+}
+
+export interface RepoFilesResponse {
+  repo_id: string;
+  total: number;
+  files: RepoFileEntry[];
+}
+
+export interface RepoFileContentResponse {
+  path: string;
+  content: string;
+  total_lines: number;
+  truncated: boolean;
+  language: string;
+}
+
+export interface RepoGraphNode {
+  id: string;
+  type?: string;
+  file_path?: string;
+}
+
+export interface RepoGraphEdge {
+  source: string;
+  target: string;
+  kinds?: string[];
+}
+
+export interface RepoGraphResponse {
+  repo_id: string;
+  nodes: RepoGraphNode[];
+  edges: RepoGraphEdge[];
 }
 
 export interface Citation {

@@ -9,6 +9,7 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
+from app.ingestion.pipeline import ingestion_manager
 from app.rag.llm_client import get_chat_llm, get_vision_llm
 from app.rag.retriever import HybridRetriever
 from app.rag.tools import build_repo_tools, sanitize_untrusted_text
@@ -122,6 +123,13 @@ class AgenticRAGOrchestrator:
 
         def planner_node(state: AgentState) -> dict[str, Any]:
             system_text = BASE_SYSTEM_PROMPT
+            repo_status = ingestion_manager.get_status(repo_id)
+            if repo_status and repo_status.source:
+                system_text += (
+                    f"\n\nActive Repository Context: repo_id='{repo_id}', "
+                    f"source='{repo_status.source}', branch_or_commit='{repo_status.branch_or_commit}'. "
+                    "Answer strictly about THIS repository only."
+                )
             if state["mode_instructions"]:
                 system_text = system_text + "\n\nMode-Specific Instructions:\n" + state["mode_instructions"]
 

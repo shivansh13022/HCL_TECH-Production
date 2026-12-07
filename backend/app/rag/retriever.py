@@ -10,7 +10,10 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import FieldCondition, Filter, MatchValue
 from sentence_transformers import SentenceTransformer
 
-from app.core.config import get_settings
+from app.core.config import get_settings, graph_path as repo_graph_path, raw_dir, repo_dir
+from app.ingestion.indexer import hybrid_indexer
+
+_ARTIFACT_FILES = {"graph.json", "graph.kuzu", "graph.kuzu.wal", "chunks.jsonl", "manifest.json"}
 
 SKIP_DIRS = {
     ".git",
@@ -43,7 +46,10 @@ class HybridRetriever:
         return self._embedder
 
     def _repo_dir(self, repo_id: str) -> Path:
-        return (Path(self.settings.repo_storage_path) / repo_id).resolve()
+        raw = raw_dir(repo_id).resolve()
+        if raw.exists():
+            return raw
+        return repo_dir(repo_id).resolve()
 
     def _index_dir(self, repo_id: str) -> Path:
         return (Path(self.settings.vector_db_path) / repo_id).resolve()
@@ -57,9 +63,9 @@ class HybridRetriever:
             "start_line": payload.get("start_line"),
             "end_line": payload.get("end_line"),
             "modality": str(payload.get("modality", "code")),
-            "symbol_name": payload.get("symbol_name"),
+            "symbol_name": payload.get("symbol_name") or payload.get("symbol"),
             "snippet": str(payload.get("snippet") or payload.get("text") or ""),
-            "page_or_asset": payload.get("page_or_asset"),
+            "page_or_asset": payload.get("page_or_asset") or payload.get("page"),
             "score": float(score),
             "source": source,
         }
@@ -71,7 +77,20 @@ class HybridRetriever:
         top_k: int = 8,
         modality: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Semantic search against the local Qdrant index for this repo."""
+        """Semantic search against the Qdrant index for this repo."""
+        try:
+            fetch_limit = top_k * 2 if modality else top_k
+            indexer_hits = hybrid_indexer.vector_search(repo_id, query, top_k=fetch_limit)
+            if indexer_hits:
+                filtered = [
+                    self._normalize_hit(item, item.get("score", 0.0), "qdrant")
+                    for item in indexer_hits
+                    if not modality or item.get("modality") == modality
+                ]
+                return filtered[:top_k]
+        except Exception:
+            pass
+
         qdrant_path = self._index_dir(repo_id) / "qdrant"
         if not qdrant_path.exists():
             return []
@@ -113,7 +132,20 @@ class HybridRetriever:
         top_k: int = 8,
         modality: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Exact keyword/symbol search using bm25.pkl, with a raw-file fallback if not indexed yet."""
+        """Exact keyword/symbol search using Qdrant sparse BM25, legacy bm25.pkl, or raw-file fallback."""
+        try:
+            fetch_limit = top_k * 2 if modality else top_k
+            indexer_hits = hybrid_indexer.bm25_search(repo_id, query, top_k=fetch_limit)
+            if indexer_hits:
+                filtered = [
+                    self._normalize_hit(item, item.get("score", 0.0), "bm25")
+                    for item in indexer_hits
+                    if not modality or item.get("modality") == modality
+                ]
+                return filtered[:top_k]
+        except Exception:
+            pass
+
         bm25_path = self._index_dir(repo_id) / "bm25.pkl"
         query_tokens = self._tokenize(query)
         if not query_tokens:
@@ -145,7 +177,7 @@ class HybridRetriever:
                 results.append(self._normalize_hit(chunks[idx], score, "bm25"))
             return results
 
-        # Fallback if Person 1 hasn't written bm25.pkl yet: scan raw repo files
+        # Fallback if index hasn't been written yet: scan raw repo files
         return self._fallback_keyword_scan(repo_id, query_tokens, top_k=top_k)
 
     def _fallback_keyword_scan(
@@ -165,6 +197,8 @@ class HybridRetriever:
         for root, dirs, files in os.walk(repo_root):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             for filename in files:
+                if filename in _ARTIFACT_FILES:
+                    continue
                 file_path = Path(root) / filename
                 if file_path.suffix.lower() not in TEXT_EXTENSIONS:
                     continue
@@ -244,11 +278,13 @@ class HybridRetriever:
 
     def _load_graph(self, repo_id: str) -> nx.DiGraph:
         """Load NetworkX directed dependency graph from graph.json."""
-        graph_path = self._index_dir(repo_id) / "graph.json"
-        if not graph_path.exists():
+        graph_file = repo_graph_path(repo_id)
+        if not graph_file.exists():
+            graph_file = self._index_dir(repo_id) / "graph.json"
+        if not graph_file.exists():
             return nx.DiGraph()
 
-        with open(graph_path, "r", encoding="utf-8") as f:
+        with open(graph_file, "r", encoding="utf-8") as f:
             raw_data = json.load(f)
 
         # Support both NetworkX node-link JSON and simple {node: [neighbors]} dicts
@@ -384,6 +420,8 @@ class HybridRetriever:
         for root, dirs, files in os.walk(base_dir):
             dirs[:] = sorted([d for d in dirs if d not in SKIP_DIRS])
             for filename in sorted(files):
+                if filename in _ARTIFACT_FILES:
+                    continue
                 full_path = Path(root) / filename
                 entries.append(full_path.relative_to(repo_root).as_posix())
                 if len(entries) >= max_entries:
