@@ -22,8 +22,12 @@ class Settings(BaseSettings):
     vision_model: str = "your-vision-model"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
+    llm_base_url: str = "https://api.openai.com/v1"
+    embedding_api_base: str = ""
+
     vector_db_path: str = "./data/indexes"
     repo_storage_path: str = "./data/repos"
+    database_path: str = "./data/codesense.db"
     max_upload_mb: int = 50
 
     @property

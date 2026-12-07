@@ -21,6 +21,11 @@ frontend/.vite/
 # Runtime data & generated evaluation outputs
 data/repos/
 data/indexes/
+backend/data/repos/
+backend/data/indexes/
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
 eval/results/*.json
 eval/results/*.md
 
@@ -29,3 +34,5 @@ eval/results/*.md
 Thumbs.db
 .vscode/
 .idea/
+.vercel
+.env*

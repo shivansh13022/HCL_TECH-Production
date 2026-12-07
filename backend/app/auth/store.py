@@ -1,38 +1,84 @@
+from __future__ import annotations
+
+import sqlite3
+import threading
 from dataclasses import dataclass
+from pathlib import Path
+
+from app.core.config import get_settings
 
 
-@dataclass
+@dataclass(frozen=True)
 class UserRecord:
     username: str
     email: str
     password_hash: str
 
 
-class InMemoryUserStore:
-    """Thread-safe-enough hackathon stub for user storage and token revocation.
+class SQLiteUserStore:
+    """Persistent user + token-revocation store backed by SQLite.
 
-    TODO (Member 3): Optionally swap to SQLite if persistence across restarts is needed.
+    DATABASE_PATH must point inside the Railway volume mount (/app/data)
+    so accounts and logout revocations survive restarts and deploys.
     """
 
-    def __init__(self) -> None:
-        self._users: dict[str, UserRecord] = {}
-        self._revoked_jtis: set[str] = set()
+    def __init__(self, db_path: str | None = None) -> None:
+        path = Path(db_path or get_settings().database_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        with self._lock, self._conn:
+            self._conn.execute(
+                """CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )"""
+            )
+            self._conn.execute(
+                """CREATE TABLE IF NOT EXISTS revoked_tokens (
+                    jti TEXT PRIMARY KEY,
+                    revoked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )"""
+            )
 
     def get_user(self, username: str) -> UserRecord | None:
-        return self._users.get(username)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT username, email, password_hash FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+        return UserRecord(*row) if row else None
 
     def create_user(self, username: str, email: str, password_hash: str) -> UserRecord:
-        if username in self._users:
-            raise ValueError(f"User '{username}' already exists")
-        record = UserRecord(username=username, email=email, password_hash=password_hash)
-        self._users[username] = record
+        record = UserRecord(username, email, password_hash)
+        try:
+            with self._lock, self._conn:
+                self._conn.execute(
+                    "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
+                    (username, email, password_hash),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"User '{username}' already exists") from exc
         return record
 
     def revoke_token(self, jti: str) -> None:
-        self._revoked_jtis.add(jti)
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO revoked_tokens (jti) VALUES (?)", (jti,)
+            )
 
     def is_revoked(self, jti: str) -> bool:
-        return jti in self._revoked_jtis
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM revoked_tokens WHERE jti = ?", (jti,)
+            ).fetchone()
+        return row is not None
 
 
-user_store = InMemoryUserStore()
+# Backwards-compatible name for any code/tests importing the old stub class.
+InMemoryUserStore = SQLiteUserStore
+
+user_store = SQLiteUserStore()

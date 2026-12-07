@@ -1,0 +1,84 @@
+{
+  "fastapi_template": {
+    "name": "FastAPI Full-Stack Template",
+    "url": "https://github.com/fastapi/full-stack-fastapi-template",
+    "branch": "master",
+    "commit": "a79cf1cd4c",
+    "license": "MIT",
+    "stack": "Python / FastAPI / SQLModel / React / TypeScript",
+    "visual_artefacts": [
+      "img/login.png",
+      "img/dashboard.png",
+      "img/dashboard-items.png",
+      "img/docs.png",
+      "img/mailpit.png",
+      "img/react-email.png"
+    ]
+  },
+  "paperless_ngx": {
+    "name": "Paperless-ngx",
+    "url": "https://github.com/paperless-ngx/paperless-ngx",
+    "branch": "dev",
+    "commit": "1d0211b162",
+    "license": "GPL-3.0",
+    "stack": "Python / Django / Celery / Angular / OCR",
+    "visual_artefacts": [
+      "docs/assets/recommended_workflow.png",
+      "docs/assets/screenshots/workflow.png",
+      "docs/assets/screenshots/permissions_document.png",
+      "docs/assets/screenshots/permissions_global.png"
+    ]
+  },
+  "actual_budget": {
+    "name": "Actual Budget",
+    "url": "https://github.com/actualbudget/actual",
+    "branch": "master",
+    "commit": "392e63ee5e",
+    "license": "MIT",
+    "stack": "TypeScript / React / CRDT Sync / SQLite",
+    "visual_artefacts": [
+      "demo.png"
+    ]
+  },
+  "inventree": {
+    "name": "InvenTree",
+    "url": "https://github.com/inventree/InvenTree",
+    "branch": "master",
+    "commit": "1cfb5b60e4",
+    "license": "MIT",
+    "stack": "Python / Django REST / Plugin System / Barcode",
+    "visual_artefacts": [
+      "docs/docs/assets/images/barcode/barcode_allocate_stock.png",
+      "docs/docs/assets/images/app/stock_transfer.png",
+      "docs/docs/assets/images/app/barcode_stock_item_actions.png",
+      "docs/docs/assets/images/admin/admin_errors.png",
+      "docs/docs/assets/images/admin/admin_errors_link.png"
+    ]
+  },
+  "snipe_it": {
+    "name": "Snipe-IT",
+    "url": "https://github.com/grokability/snipe-it",
+    "branch": "master",
+    "commit": "b9dd911281",
+    "license": "AGPL-3.0",
+    "stack": "PHP / Laravel / REST API / IT Asset Management",
+    "visual_artefacts": [
+      "public/img/demo/logo.png"
+    ]
+  },
+  "qdrant": {
+    "name": "Qdrant Vector Database",
+    "url": "https://github.com/qdrant/qdrant",
+    "branch": "master",
+    "commit": "0e7061a7ad",
+    "license": "Apache-2.0",
+    "stack": "Rust (2,193 .rs files) / gRPC (.proto) / OpenAPI (.json) / GPU Shaders (.comp) / Python Tests",
+    "visual_artefacts": [
+      "lib/collection/docs/collection-struct.mmd.png",
+      "lib/collection/docs/update-sequence.mmd.png",
+      "lib/blobstore/storage-concepts.svg",
+      "docs/imgs/flamegraph-profile.png",
+      "docs/imgs/call-graph-profile.png"
+    ]
+  }
+}

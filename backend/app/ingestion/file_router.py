@@ -23,6 +23,8 @@ SUPPORTED_EXTENSIONS: dict[str, str] = {
     ".cpp": "code",
     ".cs": "code",
     ".php": "code",
+    ".rs": "code",
+    ".proto": "api_spec",
     # Documentation and configuration
     ".md": "docs",
     ".txt": "docs",
