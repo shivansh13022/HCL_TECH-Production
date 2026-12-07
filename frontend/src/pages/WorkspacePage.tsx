@@ -621,7 +621,10 @@ export function WorkspacePage() {
               </div>
             </form>
 
-            <div ref={threadRef} className="mt-4 max-h-[28rem] flex-1 space-y-3 overflow-auto pr-1">
+            <div
+              ref={threadRef}
+              className="mt-4 min-h-[24rem] max-h-[36rem] flex-1 space-y-3 overflow-auto rounded-xl border border-edge bg-surface-alt p-3"
+            >
               {messages.length === 0 && (
                 <div className="rounded-lg border border-dashed border-edge p-8 text-center text-xs text-muted">
                   Ask a question. Answers include line-level citations and the tools used.
