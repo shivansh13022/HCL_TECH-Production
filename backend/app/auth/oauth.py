@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 from urllib.parse import urlencode
 
@@ -18,11 +19,16 @@ ALLOWED_REDIRECT_URIS = frozenset(
 )
 STATE_TTL_SECONDS = 600
 PROVIDERS = ("github", "google")
-BACKEND_BASE_URL = "http://localhost:8000"
 
 
 def allowed_redirect_uris() -> frozenset[str]:
-    return ALLOWED_REDIRECT_URIS | {get_settings().frontend_oauth_callback_url}
+    settings = get_settings()
+    uris = set(ALLOWED_REDIRECT_URIS)
+    if settings.frontend_oauth_callback_url:
+        uris.add(settings.frontend_oauth_callback_url)
+    for origin in settings.cors_origin_list:
+        uris.add(f"{origin.rstrip('/')}/oauth/callback")
+    return frozenset(uris)
 
 
 def resolve_redirect_uri(candidate: str | None) -> str:
@@ -78,20 +84,42 @@ def verify_state(state: str | None, provider: str) -> str | None:
 def provider_credentials(provider: str) -> tuple[str, str]:
     settings = get_settings()
     if provider == "github":
-        return settings.github_client_id, settings.github_client_secret
+        cid = settings.github_client_id or os.getenv("GITHUB_CLIENT_ID", "").strip()
+        csec = settings.github_client_secret or os.getenv("GITHUB_CLIENT_SECRET", "").strip()
+        return cid, csec
     if provider == "google":
-        return settings.google_client_id, settings.google_client_secret
+        cid = settings.google_client_id or os.getenv("GOOGLE_CLIENT_ID", "").strip()
+        csec = settings.google_client_secret or os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+        return cid, csec
     raise ValueError("Unsupported OAuth provider")
 
 
-def callback_url(provider: str) -> str:
-    return f"{BACKEND_BASE_URL}/api/auth/oauth/{provider}/callback"
+def get_configured_providers() -> dict[str, bool]:
+    """Report which OAuth providers have client credentials configured."""
+    result: dict[str, bool] = {}
+    for name in PROVIDERS:
+        cid, csec = provider_credentials(name)
+        result[name] = bool(cid and csec)
+    return result
 
 
-def authorization_url(provider: str, client_id: str, state: str) -> str:
+def callback_url(provider: str, backend_base: str | None = None) -> str:
+    base = (
+        backend_base
+        or os.getenv("OAUTH_BACKEND_BASE_URL", "http://localhost:8000")
+    ).rstrip("/")
+    return f"{base}/api/auth/oauth/{provider}/callback"
+
+
+def authorization_url(
+    provider: str,
+    client_id: str,
+    state: str,
+    backend_base: str | None = None,
+) -> str:
     params: dict[str, str] = {
         "client_id": client_id,
-        "redirect_uri": callback_url(provider),
+        "redirect_uri": callback_url(provider, backend_base=backend_base),
         "state": state,
     }
     if provider == "github":

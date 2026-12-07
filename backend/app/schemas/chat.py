@@ -21,6 +21,8 @@ class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     session_id: str | None = None
     top_k: int = Field(default=8, ge=1, le=30)
+    uploaded_log: str | None = None
+    uploaded_image_b64: str | None = None
 
 
 class ChatResponse(BaseModel):
