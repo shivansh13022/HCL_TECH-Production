@@ -2,6 +2,7 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -89,10 +90,16 @@ class HybridIndexer:
             self.native_bm25 = False
         return self._client
 
-    def index_chunks(self, repo_id: str, chunks: list[dict]) -> int:
+    def index_chunks(
+        self,
+        repo_id: str,
+        chunks: list[dict],
+        *,
+        on_embed_progress: Callable[[int, int], None] | None = None,
+    ) -> int:
         settings = get_settings()
         texts = [self._chunk_text(chunk) for chunk in chunks]
-        vectors = get_embedder().embed(texts)
+        vectors = get_embedder().embed(texts, on_batch=on_embed_progress)
         self.embedding_backend = get_embedder().backend
 
         client = self._get_client()
@@ -138,6 +145,46 @@ class HybridIndexer:
 
         self._store[repo_id] = chunks
         return len(chunks)
+
+    def append_chunks(self, repo_id: str, extra_chunks: list[dict]) -> int:
+        """Append enriched chunks (e.g., background VLM image descriptions) to an existing repo collection."""
+        if not extra_chunks:
+            return 0
+        settings = get_settings()
+        client = self._get_client()
+        collection = qdrant_collection_name(repo_id)
+        if not client.collection_exists(collection):
+            return self.index_chunks(repo_id, extra_chunks)
+
+        existing = list(self.get_chunks(repo_id))
+        base_index = len(existing)
+        texts = [self._chunk_text(chunk) for chunk in extra_chunks]
+        vectors = get_embedder().embed(texts)
+        local_engine = self._local_bm25.get(repo_id)
+        if not self.native_bm25 and local_engine is None:
+            local_engine = _LocalSparseBM25([self._chunk_text(c) for c in existing + extra_chunks])
+            self._local_bm25[repo_id] = local_engine
+
+        points: list[models.PointStruct] = []
+        for offset, (chunk, vector, text) in enumerate(zip(extra_chunks, vectors, texts)):
+            idx = base_index + offset
+            sparse = (
+                models.Document(text=text, model=settings.qdrant_bm25_model)
+                if self.native_bm25
+                else local_engine.vector(text)
+            )
+            points.append(
+                models.PointStruct(
+                    id=idx,
+                    vector={DENSE_VECTOR: vector, BM25_VECTOR: sparse},
+                    payload={**chunk, "chunk_index": idx},
+                )
+            )
+        for start in range(0, len(points), 128):
+            client.upsert(collection_name=collection, points=points[start : start + 128], wait=True)
+
+        self._store[repo_id] = existing + extra_chunks
+        return len(extra_chunks)
 
     def get_chunks(self, repo_id: str) -> list[dict]:
         if repo_id in self._store:

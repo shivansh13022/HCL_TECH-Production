@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shutil
 import threading
 import uuid
 from collections import Counter
@@ -45,6 +46,7 @@ class IndexingResult:
     artefact_counts: dict[str, int] = field(default_factory=dict)
     chunk_count: int = 0
     graph_backend: str = "kuzu"
+    deferred_images: list[Path] = field(default_factory=list)
 
 
 def index_repository(
@@ -54,14 +56,15 @@ def index_repository(
     on_phase: Callable[[RepoStatusEnum], None] | None = None,
     on_progress: Callable[[int, int, int, str], None] | None = None,
     meta: dict[str, str] | None = None,
+    fast_mode: bool = False,
 ) -> IndexingResult:
-    """Parse every routed artefact and write chunks, Qdrant indexes and the Kuzu graph."""
+    """Parse every routed artefact and write chunks, Qdrant indexes and the dependency graph."""
     settings = get_settings()
     root = source_root or _resolve_source_root(repo_id)
     result = IndexingResult()
     chunks: list[dict] = []
     release_graph_builder(repo_id)
-    builder = DependencyGraphBuilder(repo_id)
+    builder = DependencyGraphBuilder(repo_id, use_kuzu=not fast_mode)
 
     _advance(on_phase, RepoStatusEnum.parsing)
     candidate_files: list[Path] = []
@@ -107,8 +110,24 @@ def index_repository(
                     symbols=artefact.functions + artefact.classes,
                 )
             elif route.category == "image":
-                image = parse_image_file(path, root)
-                chunks.extend(image.get("chunks", []))
+                if fast_mode:
+                    chunks.append(
+                        {
+                            "file_path": route.file_path,
+                            "start_line": 1,
+                            "end_line": 1,
+                            "modality": "image",
+                            "kind": "image_summary",
+                            "caption": f"Visual artefact: {route.file_path}",
+                            "ocr_text": "",
+                            "vision_source": "deferred",
+                            "text": f"Visual artefact: {route.file_path}",
+                        }
+                    )
+                    result.deferred_images.append(path)
+                else:
+                    image = parse_image_file(path, root)
+                    chunks.extend(image.get("chunks", []))
             else:
                 chunks.extend(parse_doc_file(path, root, modality=route.modality))
             result.files_processed += 1
@@ -133,15 +152,26 @@ def index_repository(
         on_progress,
         result.files_processed,
         total_candidates,
-        80,
+        76,
         f"Embedding & indexing {len(chunks)} chunk(s)...",
     )
-    hybrid_indexer.index_chunks(repo_id, chunks)
+
+    def on_embed_batch(done: int, total: int) -> None:
+        pct = 76 + int((done / max(total, 1)) * 20)
+        _report_progress(
+            on_progress,
+            result.files_processed,
+            total_candidates,
+            pct,
+            f"Embedding chunks ({done}/{total})...",
+        )
+
+    hybrid_indexer.index_chunks(repo_id, chunks, on_embed_progress=on_embed_batch)
     _report_progress(
         on_progress,
         result.files_processed,
         total_candidates,
-        92,
+        96,
         "Saving dependency graph & manifest...",
     )
     builder.save(graph_path(repo_id))
@@ -261,8 +291,10 @@ class IngestionManager:
                     on_phase=self._phase_callback(repo_id),
                     on_progress=self._progress_callback(repo_id),
                     meta=cloned_meta,
+                    fast_mode=True,
                 )
                 self._finalize(repo_id, cloned_meta, result, f"Indexed {result.chunk_count} chunks from GitHub URL.")
+                self._start_enrichment_if_needed(repo_id, raw_dir(repo_id), result.deferred_images)
             except Exception as exc:
                 current = self._statuses.get(repo_id)
                 if current is not None:
@@ -329,6 +361,7 @@ class IngestionManager:
                     on_phase=self._phase_callback(repo_id),
                     on_progress=self._progress_callback(repo_id),
                     meta=meta,
+                    fast_mode=True,
                 )
                 self._finalize(
                     repo_id,
@@ -336,6 +369,7 @@ class IngestionManager:
                     result,
                     f"Indexed {result.files_processed} files ({result.chunk_count} chunks).",
                 )
+                self._start_enrichment_if_needed(repo_id, destination, result.deferred_images)
             except Exception as exc:
                 current = self._statuses.get(repo_id)
                 if current is not None:
@@ -459,6 +493,90 @@ class IngestionManager:
             except (OSError, ValueError, TypeError):
                 return None
         return None
+
+    def _start_enrichment_if_needed(self, repo_id: str, root: Path, deferred_images: list[Path]) -> None:
+        if not deferred_images:
+            return
+        prioritized = sorted(
+            deferred_images,
+            key=lambda p: (
+                0
+                if any(k in p.as_posix().lower() for k in ("doc", "img", "asset", "diagram", "arch", "screenshot"))
+                else 1,
+                p.as_posix(),
+            ),
+        )[:40]
+        current = self._statuses.get(repo_id)
+        if current is not None:
+            current.enrichment_status = "enriching"
+            current.enrichment_remaining = len(prioritized)
+
+        def enrich_worker() -> None:
+            try:
+                extra_chunks: list[dict] = []
+                for idx, img_path in enumerate(prioritized, start=1):
+                    if repo_id not in self._statuses and not repo_dir(repo_id).exists():
+                        return
+                    try:
+                        parsed = parse_image_file(img_path, root)
+                        img_chunks = parsed.get("chunks", [])
+                        if img_chunks:
+                            extra_chunks.extend(img_chunks)
+                    except Exception:
+                        pass
+                    st = self._statuses.get(repo_id)
+                    if st is not None:
+                        st.enrichment_remaining = max(0, len(prioritized) - idx)
+
+                if extra_chunks and repo_dir(repo_id).exists():
+                    hybrid_indexer.append_chunks(repo_id, extra_chunks)
+                    _write_chunks(repo_id, hybrid_indexer.get_chunks(repo_id))
+                    st = self._statuses.get(repo_id)
+                    if st is not None:
+                        st.chunk_count = len(hybrid_indexer.get_chunks(repo_id))
+            finally:
+                st = self._statuses.get(repo_id)
+                if st is not None:
+                    st.enrichment_status = "complete"
+                    st.enrichment_remaining = 0
+
+        thread = threading.Thread(target=enrich_worker, name=f"enrich-{repo_id}", daemon=True)
+        thread.start()
+
+    def list_repositories(self) -> list[RepoStatusResponse]:
+        """List all known repositories from memory and ./data/*/manifest.json."""
+        repos_by_id: dict[str, RepoStatusResponse] = dict(self._statuses)
+        base = Path(get_settings().repo_storage_path)
+        if base.exists():
+            for entry in base.iterdir():
+                if not entry.is_dir():
+                    continue
+                rid = entry.name
+                if rid in {"qdrant_local", "repos", "indexes"}:
+                    continue
+                if rid not in repos_by_id:
+                    status = self.get_status(rid)
+                    if status is not None:
+                        repos_by_id[rid] = status
+        return sorted(repos_by_id.values(), key=lambda r: r.repo_id)
+
+    def delete_repository(self, repo_id: str) -> bool:
+        """Delete a repository workspace, its Qdrant index, graph handles, and files on disk."""
+        existed = repo_id in self._statuses or repo_dir(repo_id).exists()
+        if not existed:
+            return False
+        self._statuses.pop(repo_id, None)
+        self._tasks.pop(repo_id, None)
+        self._threads.pop(repo_id, None)
+        release_graph_builder(repo_id)
+        try:
+            hybrid_indexer.clear_repo(repo_id)
+        except Exception:
+            pass
+        target = repo_dir(repo_id)
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        return True
 
 
 ingestion_manager = IngestionManager()

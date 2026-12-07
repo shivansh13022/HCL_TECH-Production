@@ -126,6 +126,18 @@ def test_async_zip_ingestion_progress(client, auth_headers):
     assert final_status["progress_percent"] == 100
     assert final_status["files_processed"] == 2
 
+    # Repository should appear in /list and be deletable via DELETE /{repo_id}
+    list_resp = client.get("/api/repository/list", headers=auth_headers)
+    assert list_resp.status_code == 200
+    assert any(r["repo_id"] == repo_id for r in list_resp.json()["repos"])
+
+    del_resp = client.delete(f"/api/repository/{repo_id}", headers=auth_headers)
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] is True
+
+    after_del = client.get(f"/api/repository/{repo_id}/status", headers=auth_headers)
+    assert after_del.status_code == 404
+
 
 def test_chat_analyze_and_generate_tests(client, auth_headers):
     chat = client.post(

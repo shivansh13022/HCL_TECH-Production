@@ -1,6 +1,7 @@
 import hashlib
 import math
 import re
+from collections.abc import Callable
 
 import httpx
 
@@ -23,39 +24,59 @@ class EmbeddingClient:
         settings = get_settings()
         self.model = model or settings.embedding_model
         self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
-        self.batch_size = batch_size or settings.embedding_batch_size
+        self.batch_size = batch_size or max(settings.embedding_batch_size, 64)
         self.timeout = timeout or settings.ollama_request_timeout
         self.dim = settings.embedding_dim
         self._client = client
         self.backend = f"ollama:{self.model}"
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    def embed(
+        self,
+        texts: list[str],
+        *,
+        on_batch: Callable[[int, int], None] | None = None,
+    ) -> list[list[float]]:
         if not texts:
             return []
         try:
-            vectors = self._embed_with_ollama(texts)
+            vectors = self._embed_with_ollama(texts, on_batch=on_batch)
             self.backend = f"ollama:{self.model}"
             return vectors
         except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
             self.backend = "hash-fallback"
+            if callable(on_batch):
+                on_batch(len(texts), len(texts))
             return [self._hash_embed(text) for text in texts]
 
-    def _embed_with_ollama(self, texts: list[str]) -> list[list[float]]:
+    def _embed_with_ollama(
+        self,
+        texts: list[str],
+        *,
+        on_batch: Callable[[int, int], None] | None = None,
+    ) -> list[list[float]]:
         vectors: list[list[float]] = []
-        for start in range(0, len(texts), self.batch_size):
-            batch = texts[start : start + self.batch_size]
-            payload = {"model": self.model, "input": batch, "truncate": True}
-            if self._client is not None:
-                response = self._client.post(f"{self.base_url}/api/embed", json=payload)
-            else:
-                with httpx.Client(timeout=self.timeout) as http:
-                    response = http.post(f"{self.base_url}/api/embed", json=payload)
-            response.raise_for_status()
-            data = response.json()
-            embeddings = data.get("embeddings")
-            if not isinstance(embeddings, list) or len(embeddings) != len(batch):
-                raise ValueError("Embedding service returned an invalid response")
-            vectors.extend([list(map(float, vector)) for vector in embeddings])
+        total = len(texts)
+
+        def run_batches(http: httpx.Client) -> None:
+            for start in range(0, total, self.batch_size):
+                batch = texts[start : start + self.batch_size]
+                payload = {"model": self.model, "input": batch, "truncate": True}
+                response = http.post(f"{self.base_url}/api/embed", json=payload)
+                response.raise_for_status()
+                data = response.json()
+                embeddings = data.get("embeddings")
+                if not isinstance(embeddings, list) or len(embeddings) != len(batch):
+                    raise ValueError("Embedding service returned an invalid response")
+                vectors.extend([list(map(float, vector)) for vector in embeddings])
+                if callable(on_batch):
+                    on_batch(len(vectors), total)
+
+        if self._client is not None:
+            run_batches(self._client)
+        else:
+            with httpx.Client(timeout=self.timeout) as http:
+                run_batches(http)
+
         if vectors:
             self.dim = len(vectors[0])
         return vectors

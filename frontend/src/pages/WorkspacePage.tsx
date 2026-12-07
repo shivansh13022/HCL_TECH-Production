@@ -1,7 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useParams } from "react-router-dom";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FileCode2,
   FileImage,
   FlaskConical,
   GitBranch,
@@ -16,6 +29,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   X,
   ZoomIn,
 } from "lucide-react";
@@ -24,13 +38,17 @@ import { useTheme } from "../context/ThemeContext";
 import { ARTEFACT_CATEGORIES, countsFromStatus } from "../lib/artefacts";
 import {
   appendChatMessage,
+  clearChatMessages,
   createMessageId,
+  deleteChatMessage,
+  deleteSavedRepo,
   getChatMessages,
   type SavedChatMessage,
 } from "../lib/history";
 import { CodeBlock } from "../components/CodeBlock";
 import { CodePreviewModal, type PreviewTarget } from "../components/CodePreviewModal";
 import { CodeTreePanel } from "../components/CodeTreePanel";
+import { CodeViewerPanel } from "../components/CodeViewerPanel";
 import { MermaidDiagram, type DiagramMode } from "../components/MermaidDiagram";
 import { TopNav } from "../components/TopNav";
 import type {
@@ -86,8 +104,66 @@ function languageForFramework(framework: string, targetPath: string): string {
   return "python";
 }
 
+function RepoAssetImage({
+  token,
+  repoId,
+  path,
+  alt,
+  className,
+}: {
+  token: string;
+  repoId: string;
+  path: string;
+  alt: string;
+  className?: string;
+}) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setFailed(false);
+    setBlobUrl(null);
+    apiClient
+      .getRepoAssetBlobUrl(token, repoId, path)
+      .then((url) => {
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        objectUrl = url;
+        setBlobUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path, repoId, token]);
+
+  if (failed) {
+    return (
+      <div className="flex items-center justify-center rounded border border-dashed border-edge p-3 text-xs text-muted">
+        Preview unavailable for {path}
+      </div>
+    );
+  }
+  if (!blobUrl) {
+    return (
+      <div className="flex items-center justify-center gap-2 p-4 text-xs text-muted">
+        <Loader2 size={14} className="animate-spin text-brand" /> Loading {path}...
+      </div>
+    );
+  }
+  return <img src={blobUrl} alt={alt} className={className} />;
+}
+
 export function WorkspacePage() {
   const { repoId = "" } = useParams<{ repoId: string }>();
+  const navigate = useNavigate();
   const { theme } = useTheme();
   const [token] = useState(() => getStoredToken() ?? "");
 
@@ -117,12 +193,21 @@ export function WorkspacePage() {
   const [pinned, setPinned] = useState<string[]>([]);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [chatLoading, setChatLoading] = useState(false);
-  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+
+  // Active open file in inline Code Viewer + modal expansion
+  const [activeFile, setActiveFile] = useState<PreviewTarget | null>(null);
+  const [includeActiveFileInChat, setIncludeActiveFileInChat] = useState(true);
+  const [modalPreview, setModalPreview] = useState<PreviewTarget | null>(null);
   const [zoomed, setZoomed] = useState<Citation | null>(null);
+
+  // @file autocomplete state + collapsible per-message graphs
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [collapsedGraphs, setCollapsedGraphs] = useState<Record<string, boolean>>({});
 
   const questionRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
+  const treeSearchRef = useRef<HTMLInputElement>(null);
 
   const absorb = useCallback((payload: {
     citations?: Citation[];
@@ -179,11 +264,12 @@ export function WorkspacePage() {
     [absorb, analysisTarget, repoId, token],
   );
 
-  // Poll repo status until ready or failed
+  // Poll repo status until ready (+ enrichment done) or failed; load file tree early!
   useEffect(() => {
     if (!token || !repoId) return;
     let cancelled = false;
     let timer: number | undefined;
+    let assetsLoadedEarly = false;
 
     async function poll() {
       try {
@@ -191,9 +277,20 @@ export function WorkspacePage() {
         if (cancelled) return;
         setStatusData(result);
         setStatusError(null);
+
+        if (
+          !assetsLoadedEarly &&
+          (result.status === "parsing" || result.status === "indexing" || result.status === "ready")
+        ) {
+          assetsLoadedEarly = true;
+          void loadRepoAssets();
+        }
+
         if (result.status === "ready") {
           void loadRepoAssets();
-          if (timer) window.clearInterval(timer);
+          if (result.enrichment_status !== "enriching" && timer) {
+            window.clearInterval(timer);
+          }
         } else if (result.status === "failed") {
           if (timer) window.clearInterval(timer);
         }
@@ -216,6 +313,28 @@ export function WorkspacePage() {
       if (timer) window.clearInterval(timer);
     };
   }, [repoId, token, loadRepoAssets]);
+
+  // Global keyboard shortcut: '/' or Cmd/Ctrl+K focuses file search
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT";
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setIsTreeOpen(true);
+        window.setTimeout(() => treeSearchRef.current?.focus(), 50);
+      } else if (!isTyping && event.key === "/") {
+        event.preventDefault();
+        setIsTreeOpen(true);
+        window.setTimeout(() => treeSearchRef.current?.focus(), 50);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const paths = useMemo(() => {
     const fromRepo = repoFiles.map((item) => item.path);
@@ -250,6 +369,39 @@ export function WorkspacePage() {
     [repoFiles],
   );
 
+  // @file autocomplete matches
+  const mentionQuery = useMemo(() => {
+    const match = question.match(/(?:^|\s)@([^\s]*)$/);
+    return match ? match[1] : null;
+  }, [question]);
+
+  const mentionMatches = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const needle = mentionQuery.toLowerCase();
+    return paths.filter((p) => p.toLowerCase().includes(needle)).slice(0, 8);
+  }, [mentionQuery, paths]);
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mentionQuery]);
+
+  // Context-aware prompt hints
+  const promptHints = useMemo(() => {
+    if (activeFile?.path) {
+      const name = activeFile.path.split("/").pop() || activeFile.path;
+      return [
+        `Explain what ${name} does and its key symbols`,
+        `Trace upstream callers and downstream dependencies of ${name}`,
+        `Are there any security risks or edge-case bugs in ${name}?`,
+      ];
+    }
+    return [
+      "Summarize the overall architecture and main entry points",
+      "Trace the primary request or data processing flow",
+      "Identify authentication, security boundaries, and sensitive paths",
+    ];
+  }, [activeFile?.path]);
+
   useEffect(() => {
     if (!testTarget && codePaths[0]) {
       setTestTarget(codePaths[0]);
@@ -273,8 +425,18 @@ export function WorkspacePage() {
     return `${item.file_path}:${item.start_line}-${item.end_line ?? item.start_line}`;
   }
 
-  async function openPreview(path: string, lines?: string, fallbackSnippet?: string) {
-    setPreview({
+  async function openInViewer(path: string, lines?: string, fallbackSnippet?: string) {
+    if (/\.(png|jpe?g|svg|webp|gif)$/i.test(path)) {
+      setZoomed({
+        file_path: path,
+        modality: "image",
+        snippet: fallbackSnippet || "",
+        page_or_asset: path,
+      });
+      return;
+    }
+
+    setActiveFile({
       path,
       lines,
       snippet: fallbackSnippet,
@@ -282,12 +444,12 @@ export function WorkspacePage() {
       error: null,
     });
     if (!token || !repoId) {
-      setPreview({ path, lines, snippet: fallbackSnippet, loading: false });
+      setActiveFile({ path, lines, snippet: fallbackSnippet, loading: false });
       return;
     }
     try {
       const fileData = await apiClient.getRepoFile(token, repoId, path);
-      setPreview({
+      setActiveFile({
         path: fileData.path,
         snippet: fileData.content,
         lines: lines ?? `1-${fileData.total_lines}`,
@@ -297,9 +459,9 @@ export function WorkspacePage() {
       });
     } catch (reason) {
       if (fallbackSnippet) {
-        setPreview({ path, lines, snippet: fallbackSnippet, loading: false });
+        setActiveFile({ path, lines, snippet: fallbackSnippet, loading: false });
       } else {
-        setPreview({
+        setActiveFile({
           path,
           lines,
           loading: false,
@@ -313,6 +475,31 @@ export function WorkspacePage() {
     setPinned((current) => (current.includes(path) ? current : [...current, path]));
     setQuestion(`Explain the role and dependencies of ${path}`);
     questionRef.current?.focus();
+  }
+
+  function insertMention(path: string) {
+    setQuestion((current) => current.replace(/(?:^|\s)@([^\s]*)$/, (full) => {
+      const prefix = full.startsWith(" ") ? " " : "";
+      return `${prefix}${path} `;
+    }));
+    setPinned((current) => (current.includes(path) ? current : [...current, path]));
+    questionRef.current?.focus();
+  }
+
+  function handleQuestionKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (mentionMatches.length === 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setMentionIndex((idx) => (idx + 1) % mentionMatches.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setMentionIndex((idx) => (idx - 1 + mentionMatches.length) % mentionMatches.length);
+    } else if (event.key === "Tab" || (event.key === "Enter" && mentionQuery !== null)) {
+      event.preventDefault();
+      insertMention(mentionMatches[mentionIndex] ?? mentionMatches[0]);
+    } else if (event.key === "Escape") {
+      setQuestion((q) => q.replace(/(?:^|\s)@([^\s]*)$/, ""));
+    }
   }
 
   function makeMessage(
@@ -329,20 +516,26 @@ export function WorkspacePage() {
     };
   }
 
-  async function handleAsk(event?: FormEvent) {
+  async function handleAsk(event?: FormEvent, overrideQuestion?: string) {
     event?.preventDefault();
-    const trimmed = question.trim();
+    const trimmed = (overrideQuestion ?? question).trim();
     if (!trimmed || !token || !repoId || chatLoading) return;
 
     const userMessage = makeMessage("user", trimmed);
     setMessages((current) => [...current, userMessage]);
     appendChatMessage(repoId, userMessage);
-    setQuestion("");
+    if (!overrideQuestion) setQuestion("");
     setChatLoading(true);
     try {
+      const activePath =
+        includeActiveFileInChat && activeFile?.path ? activeFile.path : null;
       const options =
-        attachment || pinned.length
-          ? { attachment: attachment ?? undefined, context_paths: pinned }
+        attachment || pinned.length || activePath
+          ? {
+              attachment: attachment ?? undefined,
+              context_paths: pinned,
+              active_file: activePath,
+            }
           : undefined;
       const result = await apiClient.chat(token, repoId, trimmed, options);
       absorb(result);
@@ -431,6 +624,12 @@ export function WorkspacePage() {
                     )}
                   </div>
                   <div className="flex items-center gap-3 text-xs text-muted">
+                    {statusData.enrichment_status === "enriching" && (
+                      <span className="cs-pill border-brand/40 text-brand">
+                        <Loader2 size={11} className="animate-spin" />
+                        Enriching {statusData.enrichment_remaining ?? 0} visual(s) in background
+                      </span>
+                    )}
                     <span>
                       Files:{" "}
                       <strong className="text-ink">
@@ -441,6 +640,26 @@ export function WorkspacePage() {
                     <span>
                       Chunks: <strong className="text-ink">{statusData.chunk_count ?? 0}</strong>
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!window.confirm(`Delete workspace "${statusData.source || repoId}" and its index?`)) {
+                          return;
+                        }
+                        void apiClient
+                          .deleteRepo(token, repoId)
+                          .catch(() => null)
+                          .finally(() => {
+                            deleteSavedRepo(repoId);
+                            navigate("/ingest", { replace: true });
+                          });
+                      }}
+                      title="Delete this workspace"
+                      className="cs-btn-ghost px-2 py-1 text-xs text-muted hover:border-red-500/40 hover:text-red-500"
+                    >
+                      <Trash2 size={12} />
+                      Delete
+                    </button>
                   </div>
                 </div>
 
@@ -510,7 +729,21 @@ export function WorkspacePage() {
               {statusError && <p className="mt-3 text-xs text-red-500">{statusError}</p>}
             </section>
 
-            <section className="cs-card flex min-h-[22rem] flex-col p-4">
+            {/* Inline Dockable Code Viewer */}
+            <CodeViewerPanel
+              target={activeFile}
+              includeInChat={includeActiveFileInChat}
+              onToggleIncludeInChat={() => setIncludeActiveFileInChat((v) => !v)}
+              onAskAboutFile={(path) => {
+                setIncludeActiveFileInChat(true);
+                setQuestion(`Explain ${path} and its main responsibilities`);
+                questionRef.current?.focus();
+              }}
+              onExpandModal={() => activeFile && setModalPreview(activeFile)}
+              onClose={() => setActiveFile(null)}
+            />
+
+            <section className="cs-card flex min-h-[20rem] flex-col p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold">Intelligence Deck</h2>
                 <span className="flex items-center gap-1.5 text-xs text-muted">
@@ -582,13 +815,22 @@ export function WorkspacePage() {
                             key={item.file_path}
                             type="button"
                             onClick={() => setZoomed(item)}
-                            className="flex items-center gap-2 rounded-lg border border-edge bg-surface p-3 text-left hover:border-brand"
+                            className="flex flex-col gap-2 rounded-lg border border-edge bg-surface p-3 text-left transition hover:border-brand"
                           >
-                            <FileImage size={16} className="shrink-0 text-brand" />
-                            <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink">
-                              {item.page_or_asset || item.file_path}
-                            </span>
-                            <ZoomIn size={14} className="text-muted" />
+                            <div className="flex w-full items-center gap-2">
+                              <FileImage size={15} className="shrink-0 text-brand" />
+                              <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink">
+                                {item.page_or_asset || item.file_path}
+                              </span>
+                              <ZoomIn size={14} className="text-muted" />
+                            </div>
+                            <RepoAssetImage
+                              token={token}
+                              repoId={repoId}
+                              path={item.file_path}
+                              alt={item.file_path}
+                              className="h-28 w-full rounded border border-edge object-contain bg-surface-alt"
+                            />
                           </button>
                         ))}
                       </div>
@@ -651,7 +893,7 @@ export function WorkspacePage() {
                                   key={`${item.file_path}-${item.start_line ?? 0}`}
                                   type="button"
                                   onClick={() =>
-                                    void openPreview(
+                                    void openInViewer(
                                       item.file_path,
                                       item.start_line != null
                                         ? `${item.start_line}-${item.end_line ?? item.start_line}`
@@ -659,7 +901,7 @@ export function WorkspacePage() {
                                       item.snippet,
                                     )
                                   }
-                                  className="cs-badge font-mono"
+                                  className="cs-badge font-mono hover:underline"
                                 >
                                   {citationLabel(item)}
                                 </button>
@@ -756,75 +998,192 @@ export function WorkspacePage() {
               </div>
             </section>
 
-            <section className="cs-card flex h-[34rem] flex-col p-4">
+            {/* Bottom-Anchored Grounded Q&A Chat */}
+            <section className="cs-card flex h-[38rem] flex-col p-4">
               <div className="flex shrink-0 items-center justify-between border-b border-edge pb-3">
-                <h2 className="text-sm font-semibold">Grounded Q&A</h2>
-                <span className="cs-badge">{messages.length} turns</span>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold">Grounded Q&A</h2>
+                  <span className="cs-badge">{messages.length} turns</span>
+                </div>
+                {messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMessages([]);
+                      clearChatMessages(repoId);
+                    }}
+                    className="cs-btn-ghost px-2 py-1 text-xs text-muted hover:text-red-500"
+                    title="Clear chat history"
+                  >
+                    <Trash2 size={12} /> Clear
+                  </button>
+                )}
               </div>
 
               <div ref={threadRef} className="min-h-0 flex-1 overflow-y-auto py-3 pr-1">
                 <div className="flex min-h-full flex-col justify-end space-y-3">
                   {messages.length === 0 && !chatLoading && (
-                    <div className="rounded-lg border border-dashed border-edge p-8 text-center text-xs text-muted">
-                      Ask a question about this repository. Answers include line-level citations and the tools used.
+                    <div className="rounded-lg border border-dashed border-edge p-6 text-center text-xs text-muted">
+                      <p className="font-medium text-ink">Ask a grounded question about this repository</p>
+                      <p className="mt-1">
+                        Type <code className="rounded bg-surface-alt px-1 py-0.5 font-mono">@</code> to autocomplete files, or open a file in the Code Viewer to include it as active context.
+                      </p>
                     </div>
                   )}
-                  {messages.map((message) => (
-                    <div
-                      key={message.id}
-                      className={`rounded-lg border p-3 text-sm ${
-                        message.role === "user"
-                          ? "ml-auto max-w-[85%] border-brand bg-brand-soft"
-                          : message.role === "error"
-                            ? "mr-auto max-w-[92%] border-red-500/40 bg-red-500/10 text-red-500"
-                            : "mr-auto max-w-[92%] border-edge bg-surface"
-                      }`}
-                    >
-                      <p className="whitespace-pre-wrap text-ink">{message.text}</p>
-                      {message.response && (
-                        <div className="mt-3 space-y-2">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                            <span className="cs-badge">
-                              Confidence {Math.round(message.response.confidence * 100)}%
-                            </span>
-                            {message.response.insufficient_evidence && (
-                              <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-500">
-                                Insufficient evidence — answer is guarded
+                  {messages.map((message) => {
+                    const resp = message.response;
+                    const graphOpen = !collapsedGraphs[message.id];
+                    return (
+                      <div
+                        key={message.id}
+                        className={`group relative rounded-lg border p-3 text-sm ${
+                          message.role === "user"
+                            ? "ml-auto max-w-[85%] border-brand bg-brand-soft"
+                            : message.role === "error"
+                              ? "mr-auto max-w-[92%] border-red-500/40 bg-red-500/10 text-red-500"
+                              : "mr-auto max-w-[94%] border-edge bg-surface"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMessages((cur) => cur.filter((m) => m.id !== message.id));
+                            deleteChatMessage(repoId, message.id);
+                          }}
+                          title="Delete message"
+                          aria-label="Delete message"
+                          className="absolute right-2 top-2 rounded p-0.5 text-muted opacity-0 transition hover:bg-surface-alt hover:text-red-500 group-hover:opacity-100"
+                        >
+                          <X size={12} />
+                        </button>
+                        <p className="whitespace-pre-wrap pr-5 text-ink">{message.text}</p>
+                        {resp && (
+                          <div className="mt-3 space-y-3">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                              <span className="cs-badge">
+                                Confidence {Math.round(resp.confidence * 100)}%
                               </span>
-                            )}
-                            {message.response.tool_trace.map((trace) => (
-                              <span key={trace.tool_name} className="cs-pill">
-                                {trace.tool_name}
-                              </span>
-                            ))}
-                          </div>
-                          {message.response.citations.length > 0 && (
-                            <div className="flex flex-wrap gap-2">
-                              {message.response.citations.map((item) => (
-                                <button
-                                  key={`${item.file_path}-${item.start_line ?? 0}`}
-                                  type="button"
-                                  onClick={() =>
-                                    void openPreview(
-                                      item.file_path,
-                                      item.start_line != null
-                                        ? `${item.start_line}-${item.end_line ?? item.start_line}`
-                                        : undefined,
-                                      item.snippet,
-                                    )
-                                  }
-                                  className="cs-badge font-mono"
-                                >
-                                  <Link2 size={11} className="mr-1 inline" />
-                                  {citationLabel(item)}
-                                </button>
+                              {resp.insufficient_evidence && (
+                                <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-500">
+                                  Insufficient evidence — answer is guarded
+                                </span>
+                              )}
+                              {resp.tool_trace.map((trace, tIdx) => (
+                                <span key={`${trace.tool_name}-${tIdx}`} className="cs-pill">
+                                  {trace.tool_name}
+                                </span>
                               ))}
                             </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+
+                            {resp.citations.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {resp.citations.map((item) => (
+                                  <button
+                                    key={`${item.file_path}-${item.start_line ?? 0}`}
+                                    type="button"
+                                    onClick={() =>
+                                      void openInViewer(
+                                        item.file_path,
+                                        item.start_line != null
+                                          ? `${item.start_line}-${item.end_line ?? item.start_line}`
+                                          : undefined,
+                                        item.snippet,
+                                      )
+                                    }
+                                    className="cs-badge font-mono hover:underline"
+                                    title="Open in Code Viewer"
+                                  >
+                                    <Link2 size={11} className="mr-1 inline" />
+                                    {citationLabel(item)}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {resp.related_links && resp.related_links.length > 0 && (
+                              <div className="rounded-lg border border-edge bg-surface-alt/60 p-2.5">
+                                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                                  Related Files & Dependencies
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {resp.related_links.map((link) => (
+                                    <button
+                                      key={`${link.kind}-${link.file_path}`}
+                                      type="button"
+                                      onClick={() => void openInViewer(link.file_path)}
+                                      className="cs-pill font-mono text-[11px]"
+                                      title={link.file_path}
+                                    >
+                                      {link.kind === "diagram" ? (
+                                        <FileImage size={11} className="text-brand" />
+                                      ) : link.kind === "dependency" ? (
+                                        <GitBranch size={11} className="text-emerald-500" />
+                                      ) : (
+                                        <FileCode2 size={11} className="text-brand" />
+                                      )}
+                                      {link.label}
+                                      <ExternalLink size={10} className="opacity-60" />
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {resp.visual_artifacts && resp.visual_artifacts.length > 0 && (
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                {resp.visual_artifacts.map((art) => (
+                                  <button
+                                    key={art.file_path}
+                                    type="button"
+                                    onClick={() => setZoomed(art)}
+                                    className="rounded-lg border border-edge bg-surface-alt p-2 text-left transition hover:border-brand"
+                                  >
+                                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-mono text-muted">
+                                      <span className="truncate">{art.file_path}</span>
+                                      <ZoomIn size={12} />
+                                    </div>
+                                    <RepoAssetImage
+                                      token={token}
+                                      repoId={repoId}
+                                      path={art.file_path}
+                                      alt={art.file_path}
+                                      className="max-h-36 w-full rounded object-contain"
+                                    />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {resp.mermaid_diagram && (
+                              <div className="rounded-lg border border-edge bg-surface-alt p-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedGraphs((cur) => ({
+                                      ...cur,
+                                      [message.id]: graphOpen,
+                                    }))
+                                  }
+                                  className="flex w-full items-center justify-between text-xs font-medium text-ink"
+                                >
+                                  <span className="flex items-center gap-1.5">
+                                    <Network size={13} className="text-brand" />
+                                    Question Dependency Graph
+                                  </span>
+                                  {graphOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                </button>
+                                {graphOpen && (
+                                  <div className="mt-2">
+                                    <MermaidDiagram definition={resp.mermaid_diagram} theme={theme} />
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                   {chatLoading && (
                     <div className="mr-auto flex items-center gap-2 rounded-lg border border-edge bg-surface px-3 py-2 text-xs text-muted">
                       <Loader2 size={13} className="animate-spin text-brand" />
@@ -834,63 +1193,120 @@ export function WorkspacePage() {
                 </div>
               </div>
 
-              <form
-                onSubmit={handleAsk}
-                className="mt-2 shrink-0 space-y-2 rounded-xl border border-edge bg-surface p-3 shadow-lg"
-              >
-                {pinned.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {pinned.map((path) => (
-                      <button
-                        key={path}
-                        type="button"
-                        onClick={() => setPinned((current) => current.filter((item) => item !== path))}
-                        title="Unpin"
-                        className="cs-pill font-mono"
-                      >
-                        <MessageSquare size={11} /> {path} <X size={11} />
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {attachment && (
-                  <p className="flex items-center gap-2 text-xs text-muted">
-                    <Paperclip size={12} /> {attachment.name}
-                    <button type="button" onClick={() => setAttachment(null)} aria-label="Remove attachment">
-                      <X size={12} />
+              <div className="mt-2 shrink-0 space-y-2">
+                {/* Context-aware prompt hints */}
+                <div className="flex flex-wrap gap-1.5">
+                  {promptHints.map((hint) => (
+                    <button
+                      key={hint}
+                      type="button"
+                      disabled={chatLoading}
+                      onClick={() => void handleAsk(undefined, hint)}
+                      className="cs-pill cursor-pointer text-[11px]"
+                    >
+                      <Sparkles size={10} className="text-brand" />
+                      {hint}
                     </button>
-                  </p>
-                )}
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".png,.jpg,.jpeg,.log,.txt,.json,.pdf"
-                    className="hidden"
-                    onChange={(event) => setAttachment(event.target.files?.[0] ?? null)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    title="Attach file"
-                    aria-label="Attach file"
-                    className="cs-btn-ghost px-2"
-                  >
-                    <Paperclip size={16} />
-                  </button>
-                  <input
-                    ref={questionRef}
-                    value={question}
-                    onChange={(event) => setQuestion(event.target.value)}
-                    placeholder="Ask a question about this repository..."
-                    className="cs-input flex-1"
-                  />
-                  <button type="submit" disabled={chatLoading || !question.trim()} className="cs-btn">
-                    {chatLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                    Ask
-                  </button>
+                  ))}
                 </div>
-              </form>
+
+                <form
+                  onSubmit={handleAsk}
+                  className="relative space-y-2 rounded-xl border border-edge bg-surface p-3 shadow-lg"
+                >
+                  {/* @file Autocomplete Popover */}
+                  {mentionMatches.length > 0 && (
+                    <div className="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-52 overflow-auto rounded-xl border border-edge bg-surface p-1.5 shadow-xl">
+                      <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                        Attach file (@) — ↑↓ navigate, Tab/Enter select
+                      </p>
+                      {mentionMatches.map((matchPath, idx) => (
+                        <button
+                          key={matchPath}
+                          type="button"
+                          onClick={() => insertMention(matchPath)}
+                          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs ${
+                            idx === mentionIndex
+                              ? "bg-brand-soft text-brand"
+                              : "text-ink hover:bg-surface-alt"
+                          }`}
+                        >
+                          <FileCode2 size={12} className="shrink-0" />
+                          <span className="truncate">{matchPath}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {(pinned.length > 0 || (includeActiveFileInChat && activeFile?.path)) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {includeActiveFileInChat && activeFile?.path && (
+                        <button
+                          type="button"
+                          onClick={() => setIncludeActiveFileInChat(false)}
+                          title="Active open file in Code Viewer (click to exclude)"
+                          className="cs-pill border-brand bg-brand-soft font-mono text-brand"
+                        >
+                          <FileCode2 size={11} /> Active: {activeFile.path} <X size={11} />
+                        </button>
+                      )}
+                      {pinned.map((path) => (
+                        <button
+                          key={path}
+                          type="button"
+                          onClick={() => setPinned((current) => current.filter((item) => item !== path))}
+                          title="Unpin"
+                          className="cs-pill font-mono"
+                        >
+                          <MessageSquare size={11} /> {path} <X size={11} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {attachment && (
+                    <p className="flex items-center gap-2 text-xs text-muted">
+                      <Paperclip size={12} /> {attachment.name}
+                      <button type="button" onClick={() => setAttachment(null)} aria-label="Remove attachment">
+                        <X size={12} />
+                      </button>
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.log,.txt,.json,.pdf"
+                      className="hidden"
+                      onChange={(event) => setAttachment(event.target.files?.[0] ?? null)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileRef.current?.click()}
+                      title="Attach screenshot or log file"
+                      aria-label="Attach file"
+                      className="cs-btn-ghost px-2"
+                    >
+                      <Paperclip size={16} />
+                    </button>
+                    <input
+                      ref={questionRef}
+                      value={question}
+                      onChange={(event) => setQuestion(event.target.value)}
+                      onKeyDown={handleQuestionKeyDown}
+                      placeholder={
+                        activeFile?.path && includeActiveFileInChat
+                          ? `Ask about ${activeFile.path} or type @ to reference any file...`
+                          : "Ask a question about this repository (type @ to autocomplete files)..."
+                      }
+                      className="cs-input flex-1"
+                    />
+                    <button type="submit" disabled={chatLoading || !question.trim()} className="cs-btn">
+                      {chatLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                      Ask
+                    </button>
+                  </div>
+                </form>
+              </div>
             </section>
           </div>
 
@@ -905,14 +1321,16 @@ export function WorkspacePage() {
             <CodeTreePanel
               paths={paths}
               activeCategory={activeCategory}
-              onPreview={(path) => void openPreview(path)}
+              activeFilePath={activeFile?.path ?? null}
+              searchInputRef={treeSearchRef}
+              onPreview={(path) => void openInViewer(path)}
               onAsk={pinFromTree}
             />
           </div>
         </div>
       </main>
 
-      <CodePreviewModal target={preview} onClose={() => setPreview(null)} />
+      <CodePreviewModal target={modalPreview} onClose={() => setModalPreview(null)} />
 
       {zoomed && (
         <div
@@ -935,6 +1353,14 @@ export function WorkspacePage() {
             </div>
             {/^(https?:\/\/|data:image\/)/.test(zoomed.snippet.trim()) ? (
               <img src={zoomed.snippet.trim()} alt={zoomed.file_path} className="mx-auto max-h-[70vh]" />
+            ) : /\.(png|jpe?g|svg|webp|gif)$/i.test(zoomed.file_path) ? (
+              <RepoAssetImage
+                token={token}
+                repoId={repoId}
+                path={zoomed.file_path}
+                alt={zoomed.file_path}
+                className="mx-auto max-h-[70vh] rounded border border-edge"
+              />
             ) : (
               <CodeBlock code={zoomed.snippet || "No visual payload captured."} language="text" />
             )}

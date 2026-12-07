@@ -52,28 +52,34 @@
 
 @layer components {
   .cs-card {
-    @apply rounded-xl border border-edge bg-surface;
+    @apply rounded-xl border border-edge bg-surface shadow-sm transition-colors;
   }
 
   .cs-input {
-    @apply w-full rounded-lg border border-edge bg-surface-alt px-3 py-2 text-sm text-ink outline-none placeholder:text-muted focus:border-brand;
+    @apply w-full rounded-lg border border-edge bg-surface-alt px-3 py-2 text-sm text-ink outline-none transition placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/20;
   }
 
   .cs-btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:opacity-95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .cs-btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-edge bg-surface px-3 py-1.5 text-sm text-ink hover:bg-surface-alt;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-edge bg-surface px-3 py-1.5 text-sm text-ink transition hover:border-brand/50 hover:bg-surface-alt;
   }
 
   .cs-pill {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-edge bg-surface-alt px-2.5 py-1 text-xs text-muted;
+    @apply inline-flex items-center gap-1.5 rounded-full border border-edge bg-surface-alt px-2.5 py-1 text-xs text-muted transition hover:border-brand/50 hover:text-ink;
   }
 
   .cs-badge {
-    @apply rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand;
+    @apply rounded-full bg-brand-soft px-2.5 py-0.5 text-xs font-medium text-brand;
   }
+}
+
+/* Slim custom scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
 }
 
 /* PrismJS token colours, themed via the same CSS variables as the app. */

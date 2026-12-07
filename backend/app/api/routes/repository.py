@@ -1,8 +1,10 @@
 import json
+import mimetypes
 import os
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -20,6 +22,7 @@ from app.schemas.repository import (
     RepoFileEntry,
     RepoFilesResponse,
     RepoGraphResponse,
+    RepoListResponse,
     RepoStatusResponse,
 )
 
@@ -81,6 +84,29 @@ async def ingest_repository(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail="Provide either JSON {'github_url': '...'} or multipart form-data with a ZIP 'file'.",
     )
+
+
+@router.get("/list", response_model=RepoListResponse)
+def list_repositories(
+    _: tuple[UserRecord, str] = Depends(get_current_user),
+) -> RepoListResponse:
+    """List all indexed repositories."""
+    return RepoListResponse(repos=ingestion_manager.list_repositories())
+
+
+@router.delete("/{repo_id}")
+def delete_repository(
+    repo_id: str,
+    _: tuple[UserRecord, str] = Depends(get_current_user),
+) -> dict[str, object]:
+    """Delete a repository workspace and its indexes."""
+    deleted = ingestion_manager.delete_repository(repo_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Repository '{repo_id}' not found",
+        )
+    return {"deleted": True, "repo_id": repo_id}
 
 
 @router.get("/{repo_id}/status", response_model=RepoStatusResponse)
@@ -211,3 +237,31 @@ def get_repository_graph(
         nodes=nodes if isinstance(nodes, list) else [],
         edges=edges if isinstance(edges, list) else [],
     )
+
+
+_ALLOWED_ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
+
+
+@router.get("/{repo_id}/raw-asset")
+def get_repository_raw_asset(
+    repo_id: str,
+    path: str = Query(..., min_length=1),
+    _: tuple[UserRecord, str] = Depends(get_current_user),
+) -> FileResponse:
+    """Serve a repository image/diagram asset safely for authenticated preview."""
+    retriever = HybridRetriever()
+    safe_path = retriever.resolve_safe_path(repo_id, path)
+    if safe_path is None or not safe_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Asset '{path}' not found in repository '{repo_id}'",
+        )
+    if safe_path.suffix.lower() not in _ALLOWED_ASSET_SUFFIXES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only image and SVG diagram assets are supported.",
+        )
+    media_type, _ = mimetypes.guess_type(str(safe_path))
+    if safe_path.suffix.lower() == ".svg":
+        media_type = "image/svg+xml"
+    return FileResponse(path=safe_path, media_type=media_type or "application/octet-stream")

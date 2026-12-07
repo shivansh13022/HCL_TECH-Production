@@ -38,6 +38,12 @@ class RepoStatusResponse(BaseModel):
     unsupported_files: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     artefact_counts: dict[str, int] = Field(default_factory=dict)
+    enrichment_status: str = "idle"
+    enrichment_remaining: int = 0
+
+
+class RepoListResponse(BaseModel):
+    repos: list[RepoStatusResponse] = Field(default_factory=list)
 
 
 class RepoFileEntry(BaseModel):

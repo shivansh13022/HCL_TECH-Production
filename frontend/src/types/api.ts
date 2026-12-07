@@ -31,6 +31,12 @@ export interface RepoStatusResponse {
   unsupported_files: string[];
   errors: string[];
   artefact_counts: Record<string, number>;
+  enrichment_status?: string;
+  enrichment_remaining?: number;
+}
+
+export interface RepoListResponse {
+  repos: RepoStatusResponse[];
 }
 
 export interface RepoFileEntry {
@@ -86,12 +92,21 @@ export interface ToolTrace {
   output_summary: string;
 }
 
+export interface RelatedLink {
+  label: string;
+  file_path: string;
+  kind: "file" | "dependency" | "diagram" | string;
+}
+
 export interface ChatResponse {
   answer: string;
   citations: Citation[];
   tool_trace: ToolTrace[];
   insufficient_evidence: boolean;
   confidence: number;
+  mermaid_diagram?: string | null;
+  related_links?: RelatedLink[];
+  visual_artifacts?: Citation[];
 }
 
 export type AnalysisType =

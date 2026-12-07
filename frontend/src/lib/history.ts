@@ -182,3 +182,24 @@ export function appendChatMessage(
   history.chats[repoId] = [...existing, record].slice(-MAX_MESSAGES);
   writeHistory(history, username);
 }
+
+export function clearChatMessages(repoId: string, username?: string): void {
+  const history = readHistory(username);
+  delete history.chats[repoId];
+  writeHistory(history, username);
+}
+
+export function deleteSavedRepo(repoId: string, username?: string): void {
+  const history = readHistory(username);
+  history.repos = history.repos.filter((item) => item.repoId !== repoId);
+  delete history.chats[repoId];
+  writeHistory(history, username);
+}
+
+export function deleteChatMessage(repoId: string, messageId: string, username?: string): void {
+  const history = readHistory(username);
+  const existing = history.chats[repoId];
+  if (!existing) return;
+  history.chats[repoId] = existing.filter((m) => m.id !== messageId);
+  writeHistory(history, username);
+}

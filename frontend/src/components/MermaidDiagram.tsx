@@ -6,9 +6,10 @@ import type { RepoGraphResponse } from "../types/api";
 export type DiagramMode = "dependency" | "tree" | "flow";
 
 interface MermaidDiagramProps {
-  paths: string[];
+  paths?: string[];
   graph?: RepoGraphResponse | null;
-  mode: DiagramMode;
+  mode?: DiagramMode;
+  definition?: string;
   theme: Theme;
 }
 
@@ -85,7 +86,7 @@ function definitionFor(
   return lines.join("\n");
 }
 
-export function MermaidDiagram({ paths, graph, mode, theme }: MermaidDiagramProps) {
+export function MermaidDiagram({ paths = [], graph, mode = "dependency", definition, theme }: MermaidDiagramProps) {
   const rawId = useId();
   const renderId = `codesense-mermaid-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [svg, setSvg] = useState("");
@@ -99,8 +100,9 @@ export function MermaidDiagram({ paths, graph, mode, theme }: MermaidDiagramProp
       securityLevel: "strict",
     });
 
+    const chart = definition?.trim() ? definition : definitionFor(mode, paths, graph);
     mermaid
-      .render(renderId, definitionFor(mode, paths, graph))
+      .render(renderId, chart)
       .then((result) => {
         if (!cancelled) {
           setSvg(result.svg);
@@ -117,7 +119,7 @@ export function MermaidDiagram({ paths, graph, mode, theme }: MermaidDiagramProp
     return () => {
       cancelled = true;
     };
-  }, [graph, mode, paths, renderId, theme]);
+  }, [definition, graph, mode, paths, renderId, theme]);
 
   if (error) {
     return <p className="text-xs text-red-500">Diagram unavailable: {error}</p>;

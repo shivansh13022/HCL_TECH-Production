@@ -8,6 +8,7 @@ import type {
   RepoFileContentResponse,
   RepoFilesResponse,
   RepoGraphResponse,
+  RepoListResponse,
   RepoStatusResponse,
   TokenResponse,
   UserResponse,
@@ -116,6 +117,7 @@ async function request<T>(
 export interface ChatOptions {
   attachment?: File;
   context_paths?: string[];
+  active_file?: string | null;
 }
 
 export const apiClient = {
@@ -190,6 +192,18 @@ export const apiClient = {
     return request<RepoStatusResponse>(`/api/repository/${repoId}/status`, {}, token);
   },
 
+  listRepos(token: string) {
+    return request<RepoListResponse>("/api/repository/list", {}, token);
+  },
+
+  deleteRepo(token: string, repoId: string) {
+    return request<{ deleted: boolean; repo_id: string }>(
+      `/api/repository/${repoId}`,
+      { method: "DELETE" },
+      token,
+    );
+  },
+
   getRepoFiles(token: string, repoId: string) {
     return request<RepoFilesResponse>(`/api/repository/${repoId}/files`, {}, token);
   },
@@ -203,14 +217,34 @@ export const apiClient = {
     return request<RepoGraphResponse>(`/api/repository/${repoId}/graph`, {}, token);
   },
 
+  async getRepoAssetBlobUrl(token: string, repoId: string, path: string): Promise<string> {
+    const encoded = encodeURIComponent(path);
+    const headers = new Headers();
+    const authToken = token || getStoredToken();
+    if (authToken) {
+      headers.set("Authorization", `Bearer ${authToken}`);
+    }
+    const res = await fetch(`${API_BASE}/api/repository/${repoId}/raw-asset?path=${encoded}`, {
+      headers,
+    });
+    if (!res.ok) {
+      throw new Error(`Asset load failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
   chat(token: string, repoId: string, question: string, options?: ChatOptions) {
     if (options?.attachment) {
       const form = new FormData();
       form.append("repo_id", repoId);
-      const contextHint = options.context_paths?.length
-        ? `\n\n[Selected context files: ${options.context_paths.join(", ")}]`
-        : "";
-      form.append("question", `${question}${contextHint}`);
+      form.append("question", question);
+      if (options.active_file) {
+        form.append("active_file", options.active_file);
+      }
+      if (options.context_paths?.length) {
+        form.append("context_paths", options.context_paths.join(","));
+      }
       if (options.attachment.type.startsWith("image/")) {
         form.append("image", options.attachment);
       } else {
@@ -218,14 +252,16 @@ export const apiClient = {
       }
       return request<ChatResponse>("/api/chat/upload", { method: "POST", body: form }, token);
     }
-    const contextHint = options?.context_paths?.length
-      ? `\n\n[Selected context files: ${options.context_paths.join(", ")}]`
-      : "";
     return request<ChatResponse>(
       "/api/chat",
       {
         method: "POST",
-        body: JSON.stringify({ repo_id: repoId, question: `${question}${contextHint}` }),
+        body: JSON.stringify({
+          repo_id: repoId,
+          question,
+          active_file: options?.active_file ?? null,
+          context_paths: options?.context_paths ?? [],
+        }),
       },
       token,
     );

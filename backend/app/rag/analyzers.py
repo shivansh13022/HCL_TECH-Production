@@ -78,7 +78,8 @@ def run_analysis(request: AnalyzeRequest) -> AnalyzeResponse:
 
     question = (
         f"Perform a '{request.analysis_type.value}' analysis on target '{request.target}'. "
-        "Provide grounded findings with exact file paths and line numbers."
+        + (f"Specific question: {request.context} " if request.context else "")
+        + "Provide grounded findings with exact file paths and line numbers."
     )
 
     chat_res = rag_orchestrator.run_agent(
@@ -87,6 +88,7 @@ def run_analysis(request: AnalyzeRequest) -> AnalyzeResponse:
         mode=request.analysis_type.value,
         mode_instructions=ANALYSIS_MODE_PROMPTS[request.analysis_type],
         uploaded_context=uploaded_context,
+        context_paths=[request.target] if request.target and request.target != "." else [],
     )
 
     findings: list[Finding] = []

@@ -1,15 +1,24 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type RefObject } from "react";
 import { ChevronDown, ChevronRight, FileCode2, Folder, MessageSquare, Search } from "lucide-react";
 import { buildFileTree, categoryForPath, type TreeNode } from "../lib/artefacts";
 
 interface CodeTreePanelProps {
   paths: string[];
   activeCategory: string | null;
+  activeFilePath?: string | null;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
   onPreview: (path: string) => void;
   onAsk: (path: string) => void;
 }
 
-export function CodeTreePanel({ paths, activeCategory, onPreview, onAsk }: CodeTreePanelProps) {
+export function CodeTreePanel({
+  paths,
+  activeCategory,
+  activeFilePath,
+  searchInputRef,
+  onPreview,
+  onAsk,
+}: CodeTreePanelProps) {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
@@ -45,18 +54,23 @@ export function CodeTreePanel({ paths, activeCategory, onPreview, onAsk }: CodeT
         );
       }
 
+      const isActive = activeFilePath === node.path;
       return (
         <li key={node.path}>
           <div
-            className="group flex items-center gap-1 rounded px-1.5 py-1 hover:bg-surface-alt"
+            className={`group flex items-center gap-1 rounded px-1.5 py-1 transition ${
+              isActive ? "bg-brand-soft text-brand" : "hover:bg-surface-alt"
+            }`}
             style={{ paddingLeft: `${6 + depth * 12}px` }}
           >
-            <FileCode2 size={12} className="shrink-0 text-muted" />
+            <FileCode2 size={12} className={`shrink-0 ${isActive ? "text-brand" : "text-muted"}`} />
             <button
               type="button"
               onClick={() => onPreview(node.path)}
-              title={`Preview ${node.path}`}
-              className="min-w-0 flex-1 truncate text-left font-mono text-xs text-ink hover:text-brand"
+              title={`Open ${node.path} in Code Viewer`}
+              className={`min-w-0 flex-1 truncate text-left font-mono text-xs ${
+                isActive ? "font-semibold text-brand" : "text-ink hover:text-brand"
+              }`}
             >
               {node.name}
             </button>
@@ -86,9 +100,10 @@ export function CodeTreePanel({ paths, activeCategory, onPreview, onAsk }: CodeT
         <div className="relative mt-3">
           <Search size={14} className="absolute left-2.5 top-2.5 text-muted" />
           <input
+            ref={searchInputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search files..."
+            placeholder="Search files... (press /)"
             aria-label="Search files"
             className="cs-input pl-8"
           />
