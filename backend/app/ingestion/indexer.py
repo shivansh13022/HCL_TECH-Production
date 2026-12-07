@@ -1,6 +1,8 @@
 import json
 import math
 import re
+import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -63,6 +65,7 @@ class HybridIndexer:
 
     def __init__(self) -> None:
         self._client: QdrantClient | None = None
+        self._lock = threading.RLock()
         self.backend = "unset"
         self.embedding_backend = "unset"
         self.native_bm25 = False
@@ -105,21 +108,30 @@ class HybridIndexer:
         client = self._get_client()
         collection = qdrant_collection_name(repo_id)
         dimension = len(vectors[0]) if vectors else settings.embedding_dim
-        if client.collection_exists(collection):
-            client.delete_collection(collection)
 
-        sparse_config = (
-            models.SparseVectorParams(modifier=models.Modifier.IDF)
-            if self.native_bm25
-            else models.SparseVectorParams()
-        )
-        client.create_collection(
-            collection_name=collection,
-            vectors_config={
-                DENSE_VECTOR: models.VectorParams(size=dimension, distance=models.Distance.COSINE)
-            },
-            sparse_vectors_config={BM25_VECTOR: sparse_config},
-        )
+        with self._lock:
+            for attempt in range(4):
+                try:
+                    if client.collection_exists(collection):
+                        client.delete_collection(collection)
+
+                    sparse_config = (
+                        models.SparseVectorParams(modifier=models.Modifier.IDF)
+                        if self.native_bm25
+                        else models.SparseVectorParams()
+                    )
+                    client.create_collection(
+                        collection_name=collection,
+                        vectors_config={
+                            DENSE_VECTOR: models.VectorParams(size=dimension, distance=models.Distance.COSINE)
+                        },
+                        sparse_vectors_config={BM25_VECTOR: sparse_config},
+                    )
+                    break
+                except PermissionError:
+                    if attempt == 3:
+                        raise
+                    time.sleep(0.25 * (attempt + 1))
 
         local_engine: _LocalSparseBM25 | None = None
         if not self.native_bm25:
@@ -140,8 +152,16 @@ class HybridIndexer:
                     payload={**chunk, "chunk_index": index},
                 )
             )
-        for start in range(0, len(points), 128):
-            client.upsert(collection_name=collection, points=points[start : start + 128], wait=True)
+        with self._lock:
+            for start in range(0, len(points), 128):
+                for attempt in range(4):
+                    try:
+                        client.upsert(collection_name=collection, points=points[start : start + 128], wait=True)
+                        break
+                    except PermissionError:
+                        if attempt == 3:
+                            raise
+                        time.sleep(0.25 * (attempt + 1))
 
         self._store[repo_id] = chunks
         return len(chunks)
@@ -180,8 +200,16 @@ class HybridIndexer:
                     payload={**chunk, "chunk_index": idx},
                 )
             )
-        for start in range(0, len(points), 128):
-            client.upsert(collection_name=collection, points=points[start : start + 128], wait=True)
+        with self._lock:
+            for start in range(0, len(points), 128):
+                for attempt in range(4):
+                    try:
+                        client.upsert(collection_name=collection, points=points[start : start + 128], wait=True)
+                        break
+                    except PermissionError:
+                        if attempt == 3:
+                            raise
+                        time.sleep(0.25 * (attempt + 1))
 
         self._store[repo_id] = existing + extra_chunks
         return len(extra_chunks)
