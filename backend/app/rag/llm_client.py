@@ -14,8 +14,8 @@ from app.core.config import get_settings
 # Load .env from repo root AND backend/ so it works regardless of working directory
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _REPO_ROOT = _BACKEND_DIR.parent
-load_dotenv(_REPO_ROOT / ".env", override=True)
-load_dotenv(_BACKEND_DIR / ".env", override=True)
+load_dotenv(_REPO_ROOT / ".env", override=False)
+load_dotenv(_BACKEND_DIR / ".env", override=False)
 
 
 def _clean_model_name(model_name: str) -> str:
@@ -62,7 +62,7 @@ def get_llm(model_name: str | None = None, temperature: float = 0.0) -> BaseChat
         "api_key": api_key,
         "temperature": temperature,
     }
-    base_url = os.getenv("LLM_BASE_URL")
+    base_url = os.getenv("LLM_BASE_URL") or settings.llm_base_url
     if base_url:
         kwargs["base_url"] = base_url
     return ChatOpenAI(**kwargs)
