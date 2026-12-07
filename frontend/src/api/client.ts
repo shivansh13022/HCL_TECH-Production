@@ -188,24 +188,28 @@ export const apiClient = {
   },
 
   chat(token: string, repoId: string, question: string, options?: ChatOptions) {
-    const hasMultipart = Boolean(options?.attachment || options?.context_paths?.length);
-    if (hasMultipart) {
+    if (options?.attachment) {
       const form = new FormData();
       form.append("repo_id", repoId);
-      form.append("question", question);
-      if (options?.context_paths?.length) {
-        form.append("context_paths", JSON.stringify(options.context_paths));
+      const contextHint = options.context_paths?.length
+        ? `\n\n[Selected context files: ${options.context_paths.join(", ")}]`
+        : "";
+      form.append("question", `${question}${contextHint}`);
+      if (options.attachment.type.startsWith("image/")) {
+        form.append("image", options.attachment);
+      } else {
+        form.append("log_file", options.attachment);
       }
-      if (options?.attachment) {
-        form.append("file", options.attachment);
-      }
-      return request<ChatResponse>("/api/chat", { method: "POST", body: form }, token);
+      return request<ChatResponse>("/api/chat/upload", { method: "POST", body: form }, token);
     }
+    const contextHint = options?.context_paths?.length
+      ? `\n\n[Selected context files: ${options.context_paths.join(", ")}]`
+      : "";
     return request<ChatResponse>(
       "/api/chat",
       {
         method: "POST",
-        body: JSON.stringify({ repo_id: repoId, question }),
+        body: JSON.stringify({ repo_id: repoId, question: `${question}${contextHint}` }),
       },
       token,
     );

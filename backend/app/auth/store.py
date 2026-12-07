@@ -50,6 +50,16 @@ class SQLiteUserStore:
                     revoked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )"""
             )
+            existing_cols = {
+                row[1] for row in self._conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            for col_name, col_def in (
+                ("oauth_provider", "TEXT"),
+                ("oauth_subject", "TEXT"),
+                ("avatar_url", "TEXT"),
+            ):
+                if col_name not in existing_cols:
+                    self._conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
 
     def get_user(self, username: str) -> UserRecord | None:
         with self._lock:
