@@ -83,11 +83,46 @@ def test_eval_metrics_calculations():
     assert metrics.robustness_check(True, "Insufficient evidence", True, False) is True
 
 
-def test_multi_repo_dry_run_and_report_generation(tmp_path: Path):
+def test_multi_repo_dry_run_and_report_generation(tmp_path: Path, monkeypatch):
+    from app.ingestion.pipeline import ingestion_manager  # noqa: PLC0415
+    from app.rag.agent import rag_orchestrator  # noqa: PLC0415
+    from app.schemas.analysis import AnalyzeResponse  # noqa: PLC0415
+    from app.schemas.chat import ChatResponse, Citation  # noqa: PLC0415
+    from app.schemas.repository import IngestResponse, RepoStatusEnum  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        ingestion_manager,
+        "start_url_ingestion",
+        lambda url, branch=None: IngestResponse(
+            repo_id="mock-repo",
+            status=RepoStatusEnum.ready,
+            message="mocked",
+        ),
+    )
+    monkeypatch.setattr(
+        rag_orchestrator,
+        "answer_question",
+        lambda req, **kw: ChatResponse(
+            answer="Mocked grounded answer",
+            citations=[Citation(file_path="README.md", start_line=1, end_line=2)],
+            insufficient_evidence=False,
+            confidence=0.8,
+        ),
+    )
+    monkeypatch.setattr(
+        "app.api.routes.analyze.run_analysis",
+        lambda req: AnalyzeResponse(
+            analysis_type=req.analysis_type,
+            summary="Mocked analysis summary",
+            findings=[],
+            citations=[Citation(file_path=req.target, start_line=1, end_line=2)],
+        ),
+    )
+
     questions = json.loads((EVAL_DIR / "benchmark_questions.json").read_text(encoding="utf-8"))
     repos = json.loads((EVAL_DIR / "repos.json").read_text(encoding="utf-8"))
 
-    # Sample one question from each of the 5 repositories
+    # Sample one question from each of the 6 repositories
     seen: set[str] = set()
     sample = []
     for q in questions:
