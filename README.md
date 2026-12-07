@@ -21,6 +21,13 @@ cp .env.example .env
 ```
 Update `.env` with your local model/provider settings (never commit `.env`).
 
+Embeddings and visual descriptions both use Ollama's `embeddinggemma-2` model:
+```bash
+ollama pull embeddinggemma-2
+```
+If Ollama is unreachable, embedding falls back to deterministic hashing so the API and tests still run.
+Start the vector store with `docker compose up -d qdrant` (default `http://localhost:6333`).
+
 ### 2. Backend (`uv`)
 ```bash
 cd backend
@@ -55,3 +62,17 @@ docker compose up --build
 ```
 - Backend: `http://localhost:8000`
 - Frontend: `http://localhost:5173`
+- Ollama: `http://localhost:11434`
+- Qdrant: `http://localhost:6333` (dashboard at `http://localhost:6333/dashboard`)
+
+Pull the models once after starting the stack:
+```bash
+docker compose exec ollama ollama pull embeddinggemma-2
+```
+
+Ingested artefacts for each repository are written to `./data/{repo_id}/`: `raw/`, `chunks.jsonl`,
+`graph.json` (portable export) and `graph.kuzu/` (embedded Kuzu module/import/call database).
+Qdrant collection `codesense_{repo_id}` holds two named vectors:
+`gemma` (768-dim `embeddinggemma-2` embeddings) and `bm25` (Qdrant's native sparse BM25 with IDF),
+so keyword search needs no pickle file. If the Qdrant server is unreachable, an embedded local
+Qdrant instance is used at `data/qdrant_local/` and recorded as `vector_backend` in `manifest.json`.
