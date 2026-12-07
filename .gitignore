@@ -19,8 +19,7 @@ frontend/dist/
 frontend/.vite/
 
 # Runtime data & generated evaluation outputs
-data/repos/
-data/indexes/
+data/
 eval/results/*.json
 eval/results/*.md
 
