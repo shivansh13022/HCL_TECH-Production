@@ -15,6 +15,13 @@ class Settings(BaseSettings):
     secret_key: str = "dev-insecure-secret-key-change-in-env"
     access_token_expire_minutes: int = 60
     cors_origins: str = "http://localhost:5173"
+    user_db_path: str = "./data/users.db"
+
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    frontend_oauth_callback_url: str = "http://localhost:5173/oauth/callback"
 
     llm_provider: str = "openai_compatible"
     llm_api_key: str = ""
